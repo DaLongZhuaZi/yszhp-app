@@ -94,6 +94,8 @@ app/
    - 原因：`flutter_inappwebview_windows` 编译时依赖本机 `nuget.exe` 下载 Microsoft WebView2 SDK，本机未预装 `nuget`。采用官方 `webview_flutter` 负责 Android/iOS/macOS 内嵌 `kkFileView` 预览，Windows/Linux 桌面端通过 `url_launcher` 一键调起系统浏览器预览 `kkFileView`。
 4. **`pdfrx` 锁定为 `3.0.0`**
    - 原因：`pdfrx 3.0.1` 及以上版本要求 Dart `^3.14.0`，当前环境 Flutter `3.47.7` 内置 Dart 为 `3.13.5`，故锁定在 Dart 3.13 兼容的 `3.0.0` 版本。
+5. **Windows `flutter_secure_storage_windows` 纯 Dart FFI DPAPI 覆写（`packages/flutter_secure_storage_windows_dpapi`）**
+   - 原因：官方 `flutter_secure_storage_windows 4.2.2` 的主存储已经是纯 Dart FFI Windows DPAPI（`CryptProtectData` / `CryptUnprotectData`），仅为了兼容旧版 v8 凭据迁移才附带了一个强依赖 `<atlstr.h>` 的 C++ 插件壳；若本机 VS 2022 BuildTools 未装 ATL 组件会编译失败。通过 `dependency_overrides` 指向内置纯 Dart DPAPI 实现（去掉 `pluginClass`，仅保留 `dartPluginClass`），在保留 Windows DPAPI 系统级加密的同时完全消除 C++ ATL 依赖；Android / iOS / macOS / Linux / Web 仍使用官方原生加密实现。
 
 ---
 
