@@ -168,14 +168,11 @@ class OpenListPublicSettings {
 /// `/api/fs/list`、`/api/fs/get`、`/api/fs/search`），绝不发出任何写操作。
 class OpenListClient {
   OpenListClient({
-    required Dio apiDio,
-    required Dio authDio,
-    required RequestRateLimiter rateLimiter,
+    required this._apiDio,
+    required this._authDio,
+    required this._rateLimiter,
     String baseUrl = AppConfig.defaultOpenListBase,
-  }) : _apiDio = apiDio,
-       _authDio = authDio,
-       _rateLimiter = rateLimiter,
-       _baseUrl = trimTrailingSlash(baseUrl);
+  }) : _baseUrl = trimTrailingSlash(baseUrl);
 
   final Dio _apiDio;
   final Dio _authDio;

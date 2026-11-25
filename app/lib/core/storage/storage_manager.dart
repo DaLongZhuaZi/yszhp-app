@@ -53,15 +53,11 @@ class StorageOverview {
 class StorageManager {
   StorageManager({
     required AppDatabase database,
-    NativePlatformBridge nativeBridge = const NativePlatformBridge(),
-    Directory? supportDirOverride,
-    Directory? cacheDirOverride,
-    int l2CapBytes = AppConfig.defaultL2CacheLimitMb * 1024 * 1024,
-  }) : _db = database,
-       _nativeBridge = nativeBridge,
-       _supportDirOverride = supportDirOverride,
-       _cacheDirOverride = cacheDirOverride,
-       _l2CapBytes = l2CapBytes;
+    this._nativeBridge = const NativePlatformBridge(),
+    this._supportDirOverride,
+    this._cacheDirOverride,
+    this._l2CapBytes = AppConfig.defaultL2CacheLimitMb * 1024 * 1024,
+  }) : _db = database;
 
   final AppDatabase _db;
   final NativePlatformBridge _nativeBridge;

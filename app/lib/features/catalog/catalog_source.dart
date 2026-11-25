@@ -91,10 +91,9 @@ abstract class CatalogSource {
 
 class CompositeCatalogSource implements CatalogSource {
   CompositeCatalogSource({
-    required OpenListClient openListClient,
+    required this._openListClient,
     Dio? manifestDio,
-  }) : _openListClient = openListClient,
-       _manifestDio =
+  }) : _manifestDio =
            manifestDio ??
            Dio(
              BaseOptions(

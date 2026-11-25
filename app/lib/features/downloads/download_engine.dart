@@ -34,7 +34,7 @@ class DownloadEngine {
     required MirrorHealthManager healthManager,
     DownloadTransport? transport,
     MobileBackgroundDownloadBridge? mobileBridge,
-    SignedUrlRefresher? signedUrlRefresher,
+    this._signedUrlRefresher,
     List<Duration>? retryDelays,
     this.maxConcurrent = AppConfig.maxConcurrentDownloads,
   }) : _db = database,
@@ -42,7 +42,6 @@ class DownloadEngine {
        _health = healthManager,
        _transport = transport ?? DioRangeDownloadTransport(),
        _mobileBridge = mobileBridge ?? MobileBackgroundDownloadBridge(),
-       _signedUrlRefresher = signedUrlRefresher,
        _retryDelays = retryDelays ?? AppConfig.downloadRetryDelays;
 
   final AppDatabase _db;

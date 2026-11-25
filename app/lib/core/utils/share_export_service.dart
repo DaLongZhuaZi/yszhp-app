@@ -27,8 +27,8 @@ class ExternalOpenResult {
 /// 统一处理「外部应用打开」「QuickLook」「发送到其他应用（保留原始中文名+iPad锚点）」与「无 sign 链接分享」。
 class ShareExportService {
   ShareExportService({
-    NativePlatformBridge nativeBridge = const NativePlatformBridge(),
-  }) : _nativeBridge = nativeBridge;
+    this._nativeBridge = const NativePlatformBridge(),
+  });
 
   final NativePlatformBridge _nativeBridge;
 

@@ -49,13 +49,10 @@ class CatalogSyncStatus {
 class CatalogRepository {
   CatalogRepository({
     required AppDatabase database,
-    required CatalogSource source,
-    required MirrorHealthManager healthManager,
-    Duration swrTtl = const Duration(minutes: 5),
-  }) : _db = database,
-       _source = source,
-       _healthManager = healthManager,
-       _swrTtl = swrTtl;
+    required this._source,
+    required this._healthManager,
+    this._swrTtl = const Duration(minutes: 5),
+  }) : _db = database;
 
   final AppDatabase _db;
   final CatalogSource _source;

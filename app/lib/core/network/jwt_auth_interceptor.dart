@@ -23,14 +23,12 @@ class AuthCircuitOpenException implements Exception {
 /// 4. 连续刷新失败达到 [circuitBreakerThreshold]（默认 2 次）立即熔断并停止后续重试。
 class JwtAuthInterceptor extends QueuedInterceptor {
   JwtAuthInterceptor({
-    required String? Function() tokenProvider,
-    required Future<String?> Function() refreshTokenCallback,
-    required Dio retryDio,
+    required this._tokenProvider,
+    required this._refreshTokenCallback,
+    required this._retryDio,
     this.onCircuitTripped,
     this.circuitBreakerThreshold = AppConfig.authCircuitBreakerThreshold,
-  }) : _tokenProvider = tokenProvider,
-       _refreshTokenCallback = refreshTokenCallback,
-       _retryDio = retryDio;
+  });
 
   final String? Function() _tokenProvider;
   final Future<String?> Function() _refreshTokenCallback;
