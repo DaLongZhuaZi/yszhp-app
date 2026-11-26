@@ -186,9 +186,30 @@ class _OfficeViewerPageState extends ConsumerState<OfficeViewerPage> {
   }
 
   Future<void> _openOnlineKkFileView() async {
-    final mirror = await ref.read(mirrorHealthManagerProvider).selectActiveMirror();
-    final fileUrl = buildMirrorDownloadUrl(mirror, widget.node.path);
-    final kkUrl = buildKkFileViewUrl(fileUrl);
+    // kkFileView 由服务端直接拉取文件，带不了 App 鉴权头：
+    // 在线预览走源站签名直链，不走镜像。
+    final client = ref.read(openListClientProvider);
+    String? sourceUrl;
+    try {
+      final info = await client.getFileInfo(widget.node.path);
+      sourceUrl = info.rawUrl;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('获取预览链接失败：$e')),
+        );
+      }
+      return;
+    }
+    if (sourceUrl == null || sourceUrl.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('该文件暂无可预览的在线链接')),
+        );
+      }
+      return;
+    }
+    final kkUrl = buildKkFileViewUrl(sourceUrl);
 
     if (!mounted) return;
     if (_supportsEmbeddedWebView) {

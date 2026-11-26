@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+  
+# Mirror App key, injected at build time via --dart-define, never commit  
+.mirror-app-key  

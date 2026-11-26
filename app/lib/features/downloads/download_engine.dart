@@ -460,6 +460,10 @@ class DownloadEngine {
             finalPath: task.localPath,
             expectedSize: task.expectedSize,
             etag: task.etag,
+            // 镜像直链带 App 鉴权头；源站签名直链不需要。
+            headers: directUrl == null
+                ? AppConfig.mirrorAuthHeaders
+                : const <String, String>{},
             cancelToken: cancelToken,
             onProgress: (downloaded, total) {
               final now = DateTime.now();

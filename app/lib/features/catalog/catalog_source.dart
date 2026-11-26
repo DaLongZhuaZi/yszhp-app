@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/network/mirror_path.dart';
 import '../../core/network/openlist_client.dart';
 import '../../core/storage/storage_manager.dart';
@@ -120,6 +121,7 @@ class CompositeCatalogSource implements CatalogSource {
           headers: <String, dynamic>{
             if (ifNoneMatch != null && ifNoneMatch.isNotEmpty)
               'If-None-Match': ifNoneMatch,
+            ...AppConfig.mirrorAuthHeaders,
           },
         ),
       );

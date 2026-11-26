@@ -8,6 +8,21 @@ class AppConfig {
   /// 统一文件接口默认入口（7443 端口）。
   static const String defaultMirrorBase = 'https://dl.superterra.online:7443';
 
+  /// 分站 /dl/ 直接下载鉴权：请求头名与密钥。
+  /// 密钥由构建时 --dart-define=MIRROR_APP_KEY=... 注入，不进源码；
+  /// 为空时不发该请求头（审计模式下可下载，强制验签后会 403）。
+  static const String mirrorAppKeyHeader = 'X-App-Key';
+  static const String mirrorAppKey = String.fromEnvironment(
+    'MIRROR_APP_KEY',
+    defaultValue: '',
+  );
+
+  /// 分站 /dl/ 请求统一附带的鉴权头（密钥为空时为空表）。
+  static Map<String, String> get mirrorAuthHeaders =>
+      mirrorAppKey.isEmpty
+          ? const <String, String>{}
+          : <String, String>{mirrorAppKeyHeader: mirrorAppKey};
+
   /// 镜像健康检查失败时的回退顺序（h1 -> us1 -> dl）。
   static const List<String> fallbackMirrorOrder = <String>[
     'https://h1.superterra.online:7443',

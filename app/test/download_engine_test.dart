@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yszhp_app/core/config/app_config.dart';
 import 'package:yszhp_app/core/network/mirror_health_manager.dart';
 import 'package:yszhp_app/core/storage/app_database.dart';
 import 'package:yszhp_app/core/storage/storage_manager.dart';
@@ -355,6 +356,65 @@ void main() {
       engine.dispose();
       await db.close();
       await tmpDir.delete(recursive: true);
+    });
+
+    test('mirror downloads carry X-App-Key when MIRROR_APP_KEY is injected', () async {
+      final payload = List<int>.generate(128, (i) => i % 251);
+      final receivedKeys = <String?>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+
+      server.listen((req) async {
+        if (req.uri.path == '/dl-health') {
+          req.response..statusCode = 200..write('ok')..close();
+          return;
+        }
+        receivedKeys.add(req.headers.value('x-app-key'));
+        req.response
+          ..statusCode = 200
+          ..headers.contentLength = payload.length
+          ..add(payload)
+          ..close();
+      });
+
+      final base = 'http://127.0.0.1:${server.port}';
+      final tmpDir = await Directory.systemTemp.createTemp('yszhp_appkey_');
+      final db = AppDatabase(NativeDatabase.memory());
+      final storage = StorageManager(
+        database: db,
+        supportDirOverride: Directory('${tmpDir.path}/support'),
+        cacheDirOverride: Directory('${tmpDir.path}/cache'),
+      );
+      final engine = DownloadEngine(
+        database: db,
+        storageManager: storage,
+        healthManager: MirrorHealthManager(
+          defaultMirror: base,
+          fallbackOrder: <String>[base],
+        ),
+      );
+
+      final id = await engine.enqueueDownload(
+        remotePath: '/数学/appkey.pdf',
+        fileName: 'appkey.pdf',
+        subject: '数学',
+        expectedSize: payload.length,
+        tier: StorageTierConstants.offline,
+      );
+      final done = await engine.waitForTask(id);
+      expect(done.status, DownloadStatus.completed.name);
+      expect(receivedKeys, isNotEmpty);
+      if (AppConfig.mirrorAppKey.isEmpty) {
+        // 未注入密钥时不发该请求头（审计模式行为）。
+        expect(receivedKeys, everyElement(isNull));
+      } else {
+        // 注入后每次镜像请求都带上同一密钥。
+        expect(receivedKeys, everyElement(AppConfig.mirrorAppKey));
+      }
+
+      engine.dispose();
+      await db.close();
+      await tmpDir.delete(recursive: true);
+      await server.close(force: true);
     });
   });
 }
