@@ -36,6 +36,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // lintVitalRelease falsely reports MainActivity (extends FlutterActivity)
+    // as not extending android.app.Activity; the embedding AAR is not on
+    // lint's classpath. Disable only this check.
+    lint {
+        disable += "Instantiatable"
+    }
 }
 
 kotlin {
