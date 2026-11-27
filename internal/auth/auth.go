@@ -1,5 +1,14 @@
 // Package auth owns the OpenList JWT lifecycle for the mygo rewrite.
 //
+// M2 login gate: the source station is shut down, so API.Login (the
+// frontend-facing facade) always returns ErrLoginUnavailable
+// ("主站已停服，登录不可用") without touching the network, and
+// EnsureFreshToken stays silent with no stored token. Browsing and
+// downloading need no login. The Service-level Login/Refresh/
+// single-flight/circuit-breaker logic below is retained unchanged
+// for reuse if the source station ever returns, and a stored old
+// token is ignored, never deleted.
+//
 // It mirrors the Flutter app's auth_service.dart / jwt_utils.dart /
 // jwt_auth_interceptor.dart:
 //
@@ -58,6 +67,15 @@ const DefaultCircuitBreakerThreshold = 2
 // passwordSalt is the fixed suffix appended before hashing, copied verbatim
 // from jwt_utils.dart: '-https://github.com/alist-org/alist'.
 const passwordSalt = "-https://github.com/alist-org/alist"
+
+// ErrLoginUnavailable is returned by API.Login in M2: the source
+// station (yszhp.gyrs.xyz) is shut down, so its login endpoint is
+// dead. There is no fake login: browsing and downloading need no
+// token, and the login page states this instead of taking credentials.
+// Service.Login / Refresh below are retained untouched for the
+// token lifecycle (and for reuse if the source station ever returns);
+// only the frontend-facing facade refuses new logins.
+var ErrLoginUnavailable = errors.New("主站已停服，登录不可用")
 
 // ErrNeedsLogin is returned when the auth circuit is open: credentials were
 // cleared after repeated refresh failures and the user must log in again.
@@ -668,10 +686,11 @@ type API struct {
 // NewAPI wraps svc for mygo.Bind.
 func NewAPI(svc *Service) *API { return &API{svc: svc} }
 
-// Login logs in with a username and plaintext password (hashed immediately;
-// the plaintext is never stored).
+// Login refuses new logins in M2: the source station is shut down
+// (see ErrLoginUnavailable). No request is made and no credential is
+// stored. Use Service.Login only if the source station returns.
 func (a *API) Login(ctx context.Context, username, password string) (AuthState, error) {
-	return a.svc.Login(ctx, username, password)
+	return AuthState{}, ErrLoginUnavailable
 }
 
 // Logout clears credentials and returns to guest mode.

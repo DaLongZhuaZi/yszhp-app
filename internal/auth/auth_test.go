@@ -407,3 +407,47 @@ func TestMemoryTokenStore(t *testing.T) {
 		t.Fatal("Clear did not empty the store")
 	}
 }
+
+// --- M2 login gate ---
+
+// TestAPILoginUnavailable pins the M2 gate: the frontend-facing
+// Login refuses immediately with "主站已停服，登录不可用" and makes
+// no network request at all (the mock server would count a hit).
+func TestAPILoginUnavailable(t *testing.T) {
+	mock := newMockOpenList(t, "unused")
+	svc := NewService(NewMemoryTokenStore(), WithBaseURL(mock.server.URL))
+	api := NewAPI(svc)
+	if _, err := api.Login(t.Context(), "reader", "test-password-123"); !errors.Is(err, ErrLoginUnavailable) {
+		t.Fatalf("API.Login = %v, want ErrLoginUnavailable", err)
+	}
+	if got := mock.loginHits.Load(); got != 0 {
+		t.Fatalf("login endpoint hit %d times, want 0 (no request on unavailable login)", got)
+	}
+}
+
+// TestStatusGuestDoesNotBlock: with no stored token, Status returns
+// guest mode without touching the network (startup never waits on
+// login). No server is involved at all.
+func TestStatusGuestDoesNotBlock(t *testing.T) {
+	svc := NewService(NewMemoryTokenStore())
+	st, err := svc.Status()
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if st.Mode != "guest" || st.Username != "guest" {
+		t.Fatalf("Status = %+v, want guest mode", st)
+	}
+}
+
+// TestEnsureFreshTokenGuestSilent: with no stored token,
+// EnsureFreshToken is a silent no-op — no error, no login attempt.
+func TestEnsureFreshTokenGuestSilent(t *testing.T) {
+	mock := newMockOpenList(t, "unused")
+	svc := NewService(NewMemoryTokenStore(), WithBaseURL(mock.server.URL))
+	if err := svc.EnsureFreshToken(t.Context()); err != nil {
+		t.Fatalf("EnsureFreshToken (guest): %v", err)
+	}
+	if got := mock.loginHits.Load(); got != 0 {
+		t.Fatalf("login endpoint hit %d times, want 0 (guest must stay silent)", got)
+	}
+}

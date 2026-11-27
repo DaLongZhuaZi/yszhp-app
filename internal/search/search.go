@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -78,9 +77,9 @@ func collectPaths(rows sqlite.Rows) ([]string, error) {
 
 // ---- Search service ----
 
-// SearchResultItem is one local or remote search hit. Via records which
-// route produced it ("fts" | "like" | "mixed" | "remote"); Source records
-// where it came from ("local" | "remote").
+// SearchResultItem is one local search hit. Via records which route
+// produced it ("fts" | "like" | "mixed"); Source is always "local"
+// in M2 (remote search is dead).
 type SearchResultItem struct {
 	Path    string `json:"path"`
 	Name    string `json:"name"`
@@ -91,24 +90,27 @@ type SearchResultItem struct {
 	Source  string `json:"source"`
 }
 
-// RemoteSearcher is the remote half of search: catalog.Service satisfies
-// it (Catalog.SearchRemote, defaults parent='/', scope=0, page=1,
-// perPage=50). Kept as an interface so tests can mock it without
-// touching the real OpenList server.
+// RemoteSearcher is retained only so NewService keeps its M1
+// signature (main.go passes the catalog service). It is never called:
+// SearchRemote always returns "远程搜索不可用".
 type RemoteSearcher interface {
 	SearchRemote(ctx context.Context, keywords, parent string, scope, page, perPage int) ([]catalog.FsItem, error)
 }
 
-// Service is the M1 search service (plan §4): local FTS + LIKE search
-// over the store's SQLite index, remote OpenList search with write-back.
+// Service is the M2 search service (plan §4): local FTS + LIKE search
+// over the store's SQLite index only. Remote search is dead with the
+// source station: SearchRemote always returns "远程搜索不可用".
+// The remote parameter of NewService is retained for signature
+// compatibility (main.go passes the catalog service); it is never
+// called.
 type Service struct {
 	store  store.Store
 	remote RemoteSearcher
 }
 
 // NewService builds a search service over st (must be a DBProvider, i.e.
-// the SQLite store, for SearchLocal) and remote (may be nil; SearchRemote
-// then errors).
+// the SQLite store, for SearchLocal) and remote (retained for signature
+// compatibility; never called).
 func NewService(st store.Store, remote RemoteSearcher) *Service {
 	return &Service{store: st, remote: remote}
 }
@@ -223,87 +225,12 @@ func (s *Service) SearchLocal(ctx context.Context, query, subjectFilter string, 
 	return rowsToItems(rows, via, "local")
 }
 
-// SearchRemote runs the remote OpenList search (scope 0, defaults
-// parent='/', page=1, perPage=50) and writes hits back into the local
-// index via the store, with pinyin keys (mirrors Flutter
-// search_service.dart searchRemote: keys from "$subject $name").
-// The returned items are re-read from the store, so a caller can
-// immediately find them with SearchLocal.
+// SearchRemote is dead with the source station: remote search is
+// unavailable. It always returns an explicit error — never a silent
+// empty result, never a hang, and it never touches the (retained
+// for signature compatibility) remote catalog.
 func (s *Service) SearchRemote(ctx context.Context, query, parent string, page, perPage int) ([]SearchResultItem, error) {
-	if s.remote == nil {
-		return nil, errors.New("search: no remote catalog attached")
-	}
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		return []SearchResultItem{}, nil
-	}
-	if parent == "" {
-		parent = "/"
-	}
-	if page < 1 {
-		page = 1
-	}
-	if perPage < 1 {
-		perPage = 50
-	}
-	items, err := s.remote.SearchRemote(ctx, trimmed, parent, 0, page, perPage)
-	if err != nil {
-		return nil, err
-	}
-	if s.store == nil {
-		return nil, errors.New("search: no store attached")
-	}
-	nodes := make([]store.FsNode, 0, len(items))
-	paths := make([]string, 0, len(items))
-	for _, it := range items {
-		if it.Name == "" {
-			continue
-		}
-		itemParent := it.ParentPath
-		if itemParent == "" {
-			itemParent = parent
-		}
-		itemParent, err = catalog.NormalizeLogicalPath(itemParent)
-		if err != nil {
-			return nil, err
-		}
-		fullPath := joinPath(itemParent, it.Name)
-		subject := extractSubject(fullPath)
-		keys := BuildPinyinKeys(subject + " " + it.Name)
-		ext := ""
-		if !it.IsDir {
-			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(it.Name)), ".")
-		}
-		nodes = append(nodes, store.FsNode{
-			Path:       fullPath,
-			ParentPath: itemParent,
-			Name:       it.Name,
-			Size:       it.Size,
-			Modified:   it.Modified,
-			IsDir:      it.IsDir,
-			Subject:    subject,
-			Ext:        ext,
-			Fingerprint: it.Fingerprint(),
-			HashInfo:   it.HashInfo,
-			PinyinFull: keys.Full,
-			PinyinAbbr: keys.Abbr,
-		})
-		paths = append(paths, fullPath)
-	}
-	if len(nodes) > 0 {
-		if err := s.store.UpsertNodesWithFts(ctx, nodes); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]SearchResultItem, 0, len(paths))
-	for _, p := range paths {
-		n, err := s.store.GetNode(ctx, p)
-		if err != nil {
-			continue
-		}
-		out = append(out, itemFromNode(n, "remote", "remote"))
-	}
-	return out, nil
+	return nil, errors.New("远程搜索不可用")
 }
 
 // escapeFtsLiteral is Flutter's _escapeFtsLiteral: wrap the term in
@@ -349,29 +276,4 @@ func rowsToItems(rows sqlite.Rows, via, source string) ([]SearchResultItem, erro
 		})
 	}
 	return out, nil
-}
-
-func itemFromNode(n store.FsNode, via, source string) SearchResultItem {
-	return SearchResultItem{
-		Path: n.Path, Name: n.Name, Subject: n.Subject,
-		IsDir: n.IsDir, Size: n.Size, Via: via, Source: source,
-	}
-}
-
-// extractSubject mirrors mirror_path.dart extractSubject: the first path
-// segment; root yields "".
-func extractSubject(logicalPath string) string {
-	trimmed := strings.TrimPrefix(logicalPath, "/")
-	if trimmed == "" {
-		return ""
-	}
-	return strings.Split(trimmed, "/")[0]
-}
-
-// joinPath mirrors mirror_path.dart joinLogicalPath.
-func joinPath(parentPath, childName string) string {
-	if parentPath == "/" {
-		return "/" + childName
-	}
-	return parentPath + "/" + childName
 }

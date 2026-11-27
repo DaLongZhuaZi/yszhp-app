@@ -2,14 +2,9 @@ package search
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
-	"time"
 
-	"yszhp-mygo-spike/internal/auth"
 	"yszhp-mygo-spike/internal/catalog"
 	"yszhp-mygo-spike/internal/store"
 )
@@ -63,9 +58,9 @@ func pathsOf(items []SearchResultItem) []string {
 // the test pins "yyxgl".
 func TestBuildPinyinKeys(t *testing.T) {
 	cases := []struct {
-		in       string
-		full     string
-		abbr     string
+		in   string
+		full string
+		abbr string
 	}{
 		{"高等数学", "gaodengshuxue", "gdsx"},
 		{"语言学概论", "yuyanxuegailun", "yyxgl"},
@@ -232,7 +227,7 @@ func TestSearchLocalNeedsSQLiteStore(t *testing.T) {
 	}
 }
 
-// --- remote fallback ---
+// --- remote search is dead (M2) ---
 
 type mockRemote struct {
 	calls int
@@ -245,111 +240,72 @@ func (m *mockRemote) SearchRemote(ctx context.Context, keywords, parent string, 
 	return m.items, m.err
 }
 
-func TestSearchRemoteWriteBack(t *testing.T) {
+// TestSearchRemoteUnavailable pins the M2 rule: remote search always
+// returns the explicit "远程搜索不可用" error and never touches the
+// remote catalog — even when one is attached.
+func TestSearchRemoteUnavailable(t *testing.T) {
 	st := newTestStore(t)
-	mod := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
+	seedNodes(t, st)
 	remote := &mockRemote{items: []catalog.FsItem{
-		{Name: "语言学概论.pdf", Size: 380042, IsDir: false, Modified: &mod,
-			ParentPath: "/中文类", HashInfo: `{"md5":"abc"}`},
+		{Name: "语言学概论.pdf", Size: 380042, ParentPath: "/中文类"},
 	}}
-	svc := NewService(st, remote)
-	ctx := t.Context()
-
-	items, err := svc.SearchRemote(ctx, "语言学概论", "/", 1, 50)
-	if err != nil {
-		t.Fatalf("SearchRemote: %v", err)
+	for _, svc := range []*Service{NewService(st, nil), NewService(st, remote)} {
+		if _, err := svc.SearchRemote(t.Context(), "语言学概论", "/", 1, 50); err == nil || err.Error() != "远程搜索不可用" {
+			t.Fatalf("SearchRemote = %v, want exactly 远程搜索不可用", err)
+		}
 	}
-	if len(items) != 1 || items[0].Path != "/中文类/语言学概论.pdf" ||
-		items[0].Source != "remote" || items[0].Via != "remote" {
-		t.Fatalf("SearchRemote = %+v, want 1 remote item at /中文类/语言学概论.pdf", items)
-	}
-	// Written back with pinyin keys (Flutter searchRemote: "$subject $name").
-	node, err := st.GetNode(ctx, "/中文类/语言学概论.pdf")
-	if err != nil {
-		t.Fatalf("written-back node missing: %v", err)
-	}
-	if node.PinyinFull != "zhongwenleiyuyanxuegailunpdf" || node.PinyinAbbr != "zwlyyxglpdf" {
-		t.Fatalf("written-back pinyin = %q/%q, want zhongwenleiyuyanxuegailunpdf/zwlyyxglpdf",
-			node.PinyinFull, node.PinyinAbbr)
-	}
-	if node.Subject != "中文类" || node.Ext != "pdf" {
-		t.Fatalf("written-back node = %+v", node)
-	}
-	// ... and immediately findable locally.
-	local, err := svc.SearchLocal(ctx, "语言学概论", "", false, 0)
-	if err != nil {
-		t.Fatalf("SearchLocal after write-back: %v", err)
-	}
-	if len(local) != 1 || local[0].Path != "/中文类/语言学概论.pdf" {
-		t.Fatalf("SearchLocal after write-back = %v, want 1 row", pathsOf(local))
-	}
-	// Empty query never touches the remote.
-	if _, err := svc.SearchRemote(ctx, "  ", "/", 1, 50); err != nil {
-		t.Fatalf("empty SearchRemote: %v", err)
-	}
-	if remote.calls != 1 {
-		t.Fatalf("remote calls = %d, want 1 (empty query must not call)", remote.calls)
+	if remote.calls != 0 {
+		t.Fatalf("remote called %d times, want 0", remote.calls)
 	}
 }
 
-func TestSearchRemoteNoRemote(t *testing.T) {
-	svc := NewService(store.NewMemoryStore(), nil)
-	if _, err := svc.SearchRemote(t.Context(), "高数", "/", 1, 50); err == nil {
-		t.Fatal("SearchRemote without a remote must fail")
-	}
-}
-
-// TestRefreshDirectoryWritesPinyinKeys proves the catalog wiring: the
-// injected generator (search.BuildPinyinKeys via main.go) fills the
-// index keys when a directory is refreshed. It runs a local mock
-// OpenList server; no real network.
-func TestRefreshDirectoryWritesPinyinKeys(t *testing.T) {
-	mux := http.NewServeMux()
-	writeEnvelope := func(w http.ResponseWriter, code int, data any) {
-		w.Header().Set("Content-Type", "application/json")
-		body, _ := json.Marshal(map[string]any{"code": code, "message": "ok", "data": data})
-		_, _ = w.Write(body)
-	}
-	mux.HandleFunc("/api/fs/list", func(w http.ResponseWriter, r *http.Request) {
-		writeEnvelope(w, 200, map[string]any{
-			"content": []map[string]any{{
-				"name": "高数.pdf", "size": 380042, "is_dir": false,
-				"modified": "2026-01-02 15:04:05", "created": "2026-01-02 15:04:05",
-				"sign": "", "thumb": "", "type": 0,
-				"hash_info": map[string]string{"md5": "abc"},
-			}},
-			"total": 1, "readme": "", "header": "",
-		})
-	})
-	mux.HandleFunc("/api/auth/login/hash", func(w http.ResponseWriter, r *http.Request) {
-		writeEnvelope(w, 200, map[string]string{"token": "unused"})
-	})
-	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
-		writeEnvelope(w, 200, map[string]any{"id": 2, "username": "guest"})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	authSvc := auth.NewService(auth.NewMemoryTokenStore(), auth.WithBaseURL(srv.URL))
+// TestSearchLocalFindsSmokeFile seeds the M2 fixture's smoke file
+// (via the production pinyin-key rule) and proves local search finds
+// it — FTS for the long query, LIKE for the 2-rune short word.
+func TestSearchLocalFindsSmokeFile(t *testing.T) {
 	st := newTestStore(t)
-	cat := catalog.NewService(authSvc,
-		catalog.WithLimiter(catalog.NewRequestRateLimiter(0)),
-		catalog.WithStore(st),
-		catalog.WithPinyinKeys(func(input string) (string, string) {
-			k := BuildPinyinKeys(input)
-			return k.Full, k.Abbr
-		}),
-	)
-	if _, err := cat.RefreshDirectory(t.Context(), "/数学类", 1, 0); err != nil {
-		t.Fatalf("RefreshDirectory: %v", err)
+	ctx := t.Context()
+	seed := []struct {
+		path, name, subject string
+		size                int64
+	}{
+		{"/中文类/复习资料/语言学概论知识梳理(期末重点).pdf", "语言学概论知识梳理(期末重点).pdf", "中文类", 380042},
+		{"/数学类/高数习题集.pdf", "高数习题集.pdf", "数学类", 45678},
+		{"/数学类/线代笔记.pdf", "线代笔记.pdf", "数学类", 6789},
 	}
-	node, err := st.GetNode(t.Context(), "/数学类/高数.pdf")
+	nodes := make([]store.FsNode, 0, len(seed))
+	for _, r := range seed {
+		keys := BuildPinyinKeys(r.subject + " " + r.name)
+		parent := r.path[:len(r.path)-len(r.name)-1]
+		nodes = append(nodes, store.FsNode{
+			Path: r.path, ParentPath: parent, Name: r.name,
+			Subject: r.subject, Size: r.size, Ext: "pdf",
+			PinyinFull: keys.Full, PinyinAbbr: keys.Abbr,
+		})
+	}
+	if err := st.UpsertNodesWithFts(ctx, nodes); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	svc := NewService(st, nil)
+
+	// Long query -> FTS.
+	items, err := svc.SearchLocal(ctx, "语言学概论", "", false, 0)
 	if err != nil {
-		t.Fatalf("cached node missing: %v", err)
+		t.Fatalf("SearchLocal: %v", err)
 	}
-	// Pinyin source is "$subject $name" = "数学类 高数.pdf".
-	if node.PinyinFull != "shuxueleigaoshupdf" || node.PinyinAbbr != "sxlgspdf" {
-		t.Fatalf("pinyin = %q/%q, want shuxueleigaoshupdf/sxlgspdf",
-			node.PinyinFull, node.PinyinAbbr)
+	if len(items) != 1 || items[0].Path != "/中文类/复习资料/语言学概论知识梳理(期末重点).pdf" {
+		t.Fatalf("SearchLocal(语言学概论) = %v, want the smoke file", pathsOf(items))
+	}
+	if items[0].Size != 380042 {
+		t.Fatalf("smoke file size = %d, want 380042", items[0].Size)
+	}
+	// Short word (2 runes) -> LIKE + pinyin.
+	items, err = svc.SearchLocal(ctx, "高数", "", false, 0)
+	if err != nil || len(items) != 1 || items[0].Path != "/数学类/高数习题集.pdf" {
+		t.Fatalf(`SearchLocal("高数") = %v, %v; want [/数学类/高数习题集.pdf]`, pathsOf(items), err)
+	}
+	items, err = svc.SearchLocal(ctx, "线代", "", false, 0)
+	if err != nil || len(items) != 1 || items[0].Path != "/数学类/线代笔记.pdf" {
+		t.Fatalf(`SearchLocal("线代") = %v, %v; want [/数学类/线代笔记.pdf]`, pathsOf(items), err)
 	}
 }

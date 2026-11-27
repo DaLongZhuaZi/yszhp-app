@@ -1,10 +1,12 @@
 // Catalog page: sidebar tree (root subjects) + file list.
-// Lazy load per path via Catalog.listDirectory; SWR with a session cache:
-// a revisited path renders its cached rows at once, then
-// Catalog.refreshDirectory silently refreshes that single layer in the
-// background (plan §4: SWR single-layer refresh). The first visit shows
-// skeleton rows. Empty directories show the empty state; load failure
-// shows the centered error state + Retry (UI study §2.5).
+// Reads only the local index via Catalog.listDirectory (M2: the source
+// station is shut down, there is no remote listing any more). A
+// revisited path renders its session cache at once; the index itself
+// is refreshed only through the explicit "刷新索引" button, which
+// calls Catalog.refreshDirectory (whole-index re-fetch + rebuild).
+// The first visit shows skeleton rows. An empty local index at root
+// shows the empty state + Retry (UI study §2.5); a genuinely empty
+// subdirectory shows "这个目录是空的".
 //
 // File click is info-only in M1 (no reader until M4): it shows the file
 // info (name + size) as a toast. No fake open.
@@ -12,9 +14,8 @@ import { Catalog, type FsItem } from "../mygo";
 import { catalogUrl, navigate } from "../router";
 import { createFileRow, formatSize, formatDate } from "../components/file-row";
 import { showToast } from "../components/toast";
-import { isAuthError, showLoginDialog } from "../components/login-dialog";
 
-// Session SWR cache: path -> rows shown last time.
+// Session cache: path -> rows shown last time.
 const cache = new Map<string, FsItem[]>();
 let rootDirs: FsItem[] | null = null;
 let rootLoad: Promise<FsItem[]> | null = null;
@@ -48,11 +49,22 @@ function skeleton(parent: HTMLElement, rows = 8): void {
   }
 }
 
-function emptyState(parent: HTMLElement, text: string): void {
+function emptyState(parent: HTMLElement, text: string, onRetry?: () => void): void {
   parent.innerHTML = "";
   const el = document.createElement("div");
   el.className = "centered-state";
-  el.innerHTML = `<p class="muted">${text}</p>`;
+  const p = document.createElement("p");
+  p.className = "muted";
+  p.textContent = text;
+  el.appendChild(p);
+  if (onRetry) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = "重试";
+    btn.addEventListener("click", onRetry);
+    el.appendChild(btn);
+  }
   parent.appendChild(el);
 }
 
@@ -131,7 +143,7 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
       sideList.appendChild(b);
     });
 
-  // ---- main: breadcrumb + file list ----
+  // ---- main: breadcrumb + refresh + file list ----
   const main = document.createElement("section");
   main.className = "catalog-main";
   const crumbs = document.createElement("nav");
@@ -171,7 +183,13 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   const renderRows = (items: FsItem[]) => {
     list.innerHTML = "";
     if (items.length === 0) {
-      emptyState(list, "这个目录是空的");
+      if (path === "/") {
+        // Empty local index (nothing fetched yet, or fetch failed):
+        // empty state + Retry, not a bare "empty directory".
+        emptyState(list, "索引为空：尚未拉取到远程索引，请检查网络后重试", load);
+      } else {
+        emptyState(list, "这个目录是空的");
+      }
       return;
     }
     items.forEach((it, i) => {
@@ -204,26 +222,12 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
     });
   };
 
-  const handleError = (err: unknown) => {
-    if (isAuthError(err)) void showLoginDialog("登录已过期，请重新登录");
-  };
-
   const load = () => {
     const cached = cache.get(path);
     if (cached) {
-      // SWR: show cache at once, refresh one layer in the background.
+      // Local index only: show cache at once. No background refresh —
+      // the index changes only via the explicit "刷新索引" action below.
       renderRows(cached);
-      void Catalog.refreshDirectory(path, 1, 0)
-        .then((res) => {
-          if (!alive) return;
-          cache.set(path, res.items);
-          renderRows(res.items);
-        })
-        .catch((err: unknown) => {
-          if (!alive) return;
-          handleError(err);
-          showToast("刷新失败，已显示缓存内容");
-        });
       return;
     }
     skeleton(list);
@@ -235,7 +239,6 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
       })
       .catch((err: unknown) => {
         if (!alive) return;
-        handleError(err);
         errorState(
           list,
           err instanceof Error ? err.message : "目录加载失败",
@@ -243,6 +246,39 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
         );
       });
   };
+
+  // Manual index refresh: re-fetch the remote index and rebuild the
+  // local store, then re-list this directory. Explicit user action
+  // only — never automatic, never silent.
+  const refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "btn refresh-index-btn";
+  refreshBtn.textContent = "刷新索引";
+  refreshBtn.addEventListener("click", () => {
+    refreshBtn.disabled = true;
+    void Catalog.refreshDirectory(path, 1, 0)
+      .then((res) => {
+        if (!alive) return;
+        cache.set(path, res.items);
+        if (path === "/") {
+          rootDirs = null;
+          rootLoad = null;
+          void loadRootDirs().then((dirs) => {
+            if (alive) renderSidebar(dirs);
+          });
+        }
+        renderRows(res.items);
+        showToast("索引已刷新");
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        showToast(err instanceof Error ? err.message : "索引刷新失败");
+      })
+      .finally(() => {
+        refreshBtn.disabled = false;
+      });
+  });
+  main.insertBefore(refreshBtn, list);
 
   load();
 

@@ -69,6 +69,11 @@ type Store interface {
 	// current children of parentPath (rows + FTS rows) are deleted and the
 	// given nodes inserted, atomically.
 	ReplaceDirectoryChildren(ctx context.Context, parentPath string, nodes []FsNode) error
+	// ReplaceAll atomically replaces the whole index: all fs_nodes and
+	// FTS rows are deleted and the given nodes inserted in one
+	// transaction. Used by the M2 index rebuild (remote index.json
+	// ingest); an empty nodes slice clears the index.
+	ReplaceAll(ctx context.Context, nodes []FsNode) error
 	// ListChildren returns the direct children of parentPath, directories
 	// first, then by name.
 	ListChildren(ctx context.Context, parentPath string) ([]FsNode, error)
@@ -179,6 +184,26 @@ func (s *MemoryStore) ReplaceDirectoryChildren(ctx context.Context, parentPath s
 	}
 	s.mu.Unlock()
 	return s.UpsertNodes(ctx, nodes)
+}
+
+// ReplaceAll drops every node and inserts the given ones, atomically
+// under one lock.
+func (s *MemoryStore) ReplaceAll(ctx context.Context, nodes []FsNode) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make(map[string]FsNode, len(nodes))
+	for _, n := range nodes {
+		if n.CachedAt.IsZero() {
+			n.CachedAt = now
+		}
+		next[n.Path] = n
+	}
+	s.nodes = next
+	return nil
 }
 
 func (s *MemoryStore) ListChildren(ctx context.Context, parentPath string) ([]FsNode, error) {

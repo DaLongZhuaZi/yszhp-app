@@ -1,8 +1,9 @@
-// Search page: debounced search box -> Search.searchLocal; when local
-// hits are 0, Search.searchRemote is the fallback and the results are
-// labelled "远程结果". Results use file-row; clicking one jumps to its
-// containing directory. Empty results show the empty state, errors show
-// the centered error state + Retry (UI study §2.5).
+// Search page: debounced search box -> Search.searchLocal (local
+// SQLite/FTS index only, M2). Remote search is dead with the source
+// station: there is no fallback any more, and zero local hits just
+// show the empty state. Results use file-row; clicking one jumps to
+// its containing directory. Errors show the centered error state +
+// Retry (UI study §2.5).
 //
 // Search history (20 entries, key `search_history`, FIFO, latest first)
 // lives in the Preferences plugin through the System binding (Go-side
@@ -12,7 +13,6 @@ import { catalogUrl, navigate, replaceHash, searchUrl } from "../router";
 import { createFileRow, formatSize } from "../components/file-row";
 import { createSearchBox } from "../components/search-box";
 import { showToast } from "../components/toast";
-import { isAuthError, showLoginDialog } from "../components/login-dialog";
 
 const HISTORY_KEY = "search_history";
 const HISTORY_LIMIT = 20;
@@ -114,7 +114,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
     historyWrap.appendChild(list);
   };
 
-  const renderItems = (items: SearchResultItem[], remote: boolean) => {
+  const renderItems = (items: SearchResultItem[]) => {
     results.innerHTML = "";
     if (items.length === 0) {
       const el = document.createElement("div");
@@ -126,12 +126,6 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
       results.appendChild(el);
       return;
     }
-    if (remote) {
-      const tag = document.createElement("p");
-      tag.className = "remote-tag";
-      tag.textContent = "远程结果（本地无命中）";
-      results.appendChild(tag);
-    }
     items.forEach((it, i) => {
       results.appendChild(
         createFileRow(
@@ -139,9 +133,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
             name: it.name,
             size: it.size,
             isDir: it.isDir,
-            subtitle: remote
-              ? `远程结果${it.isDir ? " · 文件夹" : ` · ${formatSize(it.size)}`}`
-              : undefined,
+            subtitle: it.isDir ? "文件夹" : formatSize(it.size),
           },
           {
             index: i,
@@ -179,21 +171,13 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
     const mySeq = ++seq;
     skeleton(results);
     try {
+      // Local index only (M2): no remote fallback exists any more.
       const local = await Search.searchLocal(query, "", false, 100);
       if (!alive || mySeq !== seq) return;
-      if (local.length > 0) {
-        renderItems(local, false);
-        void recordHistory(query).catch(() => undefined);
-        return;
-      }
-      // Local 0 hits: remote fallback.
-      const remote = await Search.searchRemote(query, "/", 1, 50);
-      if (!alive || mySeq !== seq) return;
-      renderItems(remote, true);
+      renderItems(local);
       void recordHistory(query).catch(() => undefined);
     } catch (err) {
       if (!alive || mySeq !== seq) return;
-      if (isAuthError(err)) void showLoginDialog("登录已过期，请重新登录");
       renderError(err instanceof Error ? err.message : "搜索失败", () => void doSearch(query));
     }
   };
@@ -210,7 +194,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
 
   const hint = document.createElement("p");
   hint.className = "muted search-hint";
-  hint.textContent = "本地优先搜索；本地无结果时自动尝试远程搜索";
+  hint.textContent = "本地索引搜索";
   page.appendChild(hint);
 
   page.appendChild(historyWrap);

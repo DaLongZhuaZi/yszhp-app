@@ -179,6 +179,29 @@ func (s *SQLiteStore) ReplaceDirectoryChildren(ctx context.Context, parentPath s
 	return err
 }
 
+// ReplaceAll atomically replaces the whole index in one transaction:
+// clear fs_nodes_fts + fs_nodes, then re-insert the given nodes with
+// their FTS rows. Statements are built in 400-node chunks (the M2
+// design's rebuild chunk size) but committed as a single transaction,
+// so a failed rebuild never leaves a half-written index.
+func (s *SQLiteStore) ReplaceAll(ctx context.Context, nodes []FsNode) error {
+	stmts := []sqlite.Statement{
+		{SQL: `DELETE FROM fs_nodes_fts`},
+		{SQL: `DELETE FROM fs_nodes`},
+	}
+	const chunk = 400
+	now := time.Now()
+	for start := 0; start < len(nodes); start += chunk {
+		end := start + chunk
+		if end > len(nodes) {
+			end = len(nodes)
+		}
+		stmts = append(stmts, s.upsertStatements(nodes[start:end], true, now)...)
+	}
+	_, err := s.db.Transaction(ctx, stmts)
+	return err
+}
+
 func parseFsNodeRow(row []any) (FsNode, error) {
 	if len(row) != 14 {
 		return FsNode{}, fmt.Errorf("store: fs_nodes row has %d columns, want 14", len(row))

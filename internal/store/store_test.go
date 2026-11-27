@@ -118,6 +118,30 @@ func testStoreCRUD(t *testing.T, s Store) {
 	if n, _ := s.CountIndexedNodes(ctx); n != 3 {
 		t.Fatalf("count after replace = %d, want 3 (root + 2 children)", n)
 	}
+
+	// ReplaceAll: whole index replaced atomically, stale rows gone.
+	if err := s.ReplaceAll(ctx, []FsNode{
+		{Path: "/中文类", ParentPath: "/", Name: "中文类", IsDir: true, Subject: "中文类"},
+		{Path: "/中文类/语言学概论.pdf", ParentPath: "/中文类", Name: "语言学概论.pdf", Size: 380042, Subject: "中文类", Ext: "pdf"},
+	}); err != nil {
+		t.Fatalf("ReplaceAll: %v", err)
+	}
+	if n, _ := s.CountIndexedNodes(ctx); n != 2 {
+		t.Fatalf("count after ReplaceAll = %d, want 2", n)
+	}
+	if _, err := s.GetNode(ctx, "/数学类/高数.pdf"); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("stale node survived ReplaceAll: %v", err)
+	}
+	if _, err := s.GetNode(ctx, "/中文类/语言学概论.pdf"); err != nil {
+		t.Fatalf("replaced node missing: %v", err)
+	}
+	// ReplaceAll with an empty slice clears the index.
+	if err := s.ReplaceAll(ctx, nil); err != nil {
+		t.Fatalf("ReplaceAll(nil): %v", err)
+	}
+	if n, _ := s.CountIndexedNodes(ctx); n != 0 {
+		t.Fatalf("count after ReplaceAll(nil) = %d, want 0", n)
+	}
 }
 
 func TestMemoryStoreCRUD(t *testing.T) {
