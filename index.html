@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>yszhp-mygo-spike</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>yszhp-mygo-spike</h1>
+      <p class="muted">Go ↔ TypeScript, fully typed.</p>
+      <form id="greet">
+        <input id="name" placeholder="Your name" autocomplete="off" autofocus />
+        <button type="submit">Greet</button>
+      </form>
+      <p id="greeting" class="card"></p>
+      <p><button id="smoke" type="button">Download smoke test</button></p>
+      <p id="smoke-result" class="card">not run yet</p>
+      <p class="muted"><span id="info"></span> · <span id="clock">--:--:--</span></p>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
