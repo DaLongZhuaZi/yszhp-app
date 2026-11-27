@@ -1,8 +1,11 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -773,5 +776,101 @@ func TestMemoryBackendNotPersistent(t *testing.T) {
 	svc, _ := newTestService(t, nil)
 	if svc.Persistent() {
 		t.Errorf("Persistent() = true for memory store, want false")
+	}
+}
+
+// roundTripFunc adapts a function to http.RoundTripper (tests only).
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// TestStaleAttemptDoesNotClobberResume is a regression test for the
+// pause/resume lost-update race (CI run 46060626178: TestPauseResume
+// flaked with "timed out waiting for task -> completed"): a stale
+// attempt that unwinds AFTER the resumed attempt has already completed
+// the file must not flip the task back to paused.
+//
+// The first request's RoundTrip blocks on `release` and ignores the
+// request context until released, so the stale attempt's unwind is
+// delayed deterministically past the resumed attempt's completion. On
+// release it surfaces the (canceled) context error, so the stale
+// attempt ends with errPaused and exercises runTask's post-attempt
+// persist.
+func TestStaleAttemptDoesNotClobberResume(t *testing.T) {
+	content := []byte("hello-m2-resume-race")
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var reqs atomic.Int32
+	tr := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if reqs.Add(1) == 1 {
+			// First attempt: block until the test releases it.
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			// By now Pause has canceled this request's context: surface
+			// that so the attempt ends with errPaused.
+			if err := req.Context().Err(); err != nil {
+				return nil, err
+			}
+			return nil, errors.New("unexpected: first request context not canceled")
+		}
+		// Resumed attempt: serve the whole file at once.
+		return &http.Response{
+			Status:        "200 OK",
+			StatusCode:    http.StatusOK,
+			Header:        http.Header{"Content-Length": []string{fmt.Sprintf("%d", len(content))}},
+			Body:          io.NopCloser(bytes.NewReader(content)),
+			ContentLength: int64(len(content)),
+			Request:       req,
+		}, nil
+	})
+	client := &http.Client{Transport: tr}
+	svc, _ := newTestService(t, nil, WithHTTPClient(client), WithNodes("http://mirror.test"))
+
+	id, err := svc.Download("race/file.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wait until the first attempt is in flight, then pause it. The
+	// attempt stays blocked in RoundTrip (it ignores ctx until released).
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first attempt never started")
+	}
+	if err := svc.Pause(id); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	waitTaskStatus(t, svc, id, StatusPaused)
+	// Resume: the new attempt serves the file at once and completes.
+	if err := svc.Resume(id); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	task := waitTaskStatus(t, svc, id, StatusCompleted)
+	data, err := os.ReadFile(task.LocalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(content) {
+		t.Errorf("resumed file differs from source (%d vs %d bytes)", len(data), len(content))
+	}
+	// Now release the stale attempt and let it unwind: it must NOT flip
+	// the task back to paused. Poll for 2s; any flip (or any other
+	// status change) fails the test.
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, err := svc.GetTask(id)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		if cur.Status != StatusCompleted {
+			t.Fatalf("stale attempt clobbered status: got %s, want completed", cur.Status)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

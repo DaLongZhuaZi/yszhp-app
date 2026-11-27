@@ -155,7 +155,15 @@ type Service struct {
 	timers     map[string]*time.Timer        // taskID -> pending backoff retry timer
 	seq        map[string]int64              // taskID -> last emitted progress seq
 	lastEmit   map[string]time.Time          // taskID -> last progress emit time
-	reconciled sync.Once
+	// attemptEpoch records the epoch of the currently running attempt
+	// per task (bumped by schedule() before it marks a task Running);
+	// epochSeq is the monotonic source. A stale attempt (paused, then
+	// resumed by a newer attempt) must not clobber the newer state
+	// when it unwinds — runTask checks ownsTask() before persisting
+	// any terminal outcome. Guarded by mu.
+	attemptEpoch map[string]int64
+	epochSeq     int64
+	reconciled   sync.Once
 }
 
 // Option configures a Service.
@@ -239,6 +247,7 @@ func NewService(st store.Store, opts ...Option) (*Service, error) {
 		timers:           make(map[string]*time.Timer),
 		seq:              make(map[string]int64),
 		lastEmit:         make(map[string]time.Time),
+		attemptEpoch:     make(map[string]int64),
 	}
 	s.emit = func(p DownloadProgress) { _ = DownloadProgressEvent.Broadcast(p) }
 	for _, o := range opts {
@@ -504,6 +513,10 @@ func (s *Service) schedule() {
 			<-s.sem
 			return
 		}
+		// The epoch is bumped BEFORE the row is marked Running: a
+		// stale attempt that unwinds later must see a different epoch
+		// (ownsTask) and never clobber the newer attempt's state.
+		epoch := s.nextEpoch(t.ID)
 		t.Status = StatusRunning
 		t.UpdatedAt = time.Now().UnixMilli()
 		if err := s.tasks.Update(context.Background(), &t); err != nil {
@@ -511,7 +524,7 @@ func (s *Service) schedule() {
 			log.Printf("mirror: mark running %s: %v", t.ID, err)
 			return
 		}
-		go s.runTask(t)
+		go s.runTask(t, epoch)
 	}
 }
 
@@ -531,10 +544,45 @@ func (s *Service) nextQueued() (DownloadTask, bool) {
 	return DownloadTask{}, false
 }
 
+// nextEpoch assigns a fresh attempt epoch to a task. Called by
+// schedule() before it marks the task Running, so the epoch bump
+// always precedes the row's transition to Running.
+func (s *Service) nextEpoch(taskID string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.epochSeq++
+	s.attemptEpoch[taskID] = s.epochSeq
+	return s.epochSeq
+}
+
+// ownsTask re-reads the task row and reports whether this attempt
+// still owns it: the row must still be Running and the recorded
+// attempt epoch must match the epoch schedule() assigned to this run.
+// It returns the fresh row for the caller to mutate. A stale attempt
+// (paused, then resumed by a newer attempt that already completed the
+// file) fails this check, so its post-attempt persist can never flip
+// the newer state back to paused/failed.
+func (s *Service) ownsTask(taskID string, epoch int64) (DownloadTask, bool) {
+	cur, err := s.tasks.Get(context.Background(), taskID)
+	if err != nil {
+		log.Printf("mirror: ownsTask %s: %v", taskID, err)
+		return DownloadTask{}, false
+	}
+	if cur.Status != StatusRunning {
+		return DownloadTask{}, false
+	}
+	s.mu.Lock()
+	owned := s.attemptEpoch[taskID] == epoch
+	s.mu.Unlock()
+	return cur, owned
+}
+
 // runTask executes one task to a terminal state (completed / paused /
 // canceled / failed-after-retries), then frees its slot and schedules
-// the next queued task.
-func (s *Service) runTask(t DownloadTask) {
+// the next queued task. epoch is the attempt epoch schedule() assigned
+// to this run; terminal persists go through ownsTask so a stale run
+// can never overwrite a newer attempt's state.
+func (s *Service) runTask(t DownloadTask, epoch int64) {
 	defer func() {
 		<-s.sem
 		s.schedule()
@@ -561,20 +609,32 @@ func (s *Service) runTask(t DownloadTask) {
 			}
 			return
 		case errors.Is(err, errPaused):
-			s.persistStatus(&t, StatusPaused, "")
+			if cur, ok := s.ownsTask(t.ID, epoch); ok {
+				s.persistStatus(&cur, StatusPaused, "")
+			}
 			return
 		case errors.Is(err, errCanceled):
-			s.persistStatus(&t, StatusCanceled, "")
+			if cur, ok := s.ownsTask(t.ID, epoch); ok {
+				s.persistStatus(&cur, StatusCanceled, "")
+			}
 			return
 		default: // errRetryable (or unexpected): both nodes failed.
-			t.RetryCount++
-			t.ErrorMessage = err.Error()
-			if t.RetryCount > len(s.retryDelays) {
-				s.persistStatus(&t, StatusFailed, err.Error())
+			// Re-read on the fresh row: this attempt may have been
+			// superseded (paused then resumed) while it was failing;
+			// only the attempt that still owns the row may schedule
+			// a retry, or it would clobber the newer state.
+			cur, ok := s.ownsTask(t.ID, epoch)
+			if !ok {
 				return
 			}
-			s.persistStatus(&t, StatusFailed, err.Error())
-			delay := s.retryDelays[t.RetryCount-1]
+			cur.RetryCount++
+			cur.ErrorMessage = err.Error()
+			if cur.RetryCount > len(s.retryDelays) {
+				s.persistStatus(&cur, StatusFailed, err.Error())
+				return
+			}
+			s.persistStatus(&cur, StatusFailed, err.Error())
+			delay := s.retryDelays[cur.RetryCount-1]
 			timer := time.AfterFunc(delay, func() {
 				s.mu.Lock()
 				delete(s.timers, t.ID)
