@@ -619,6 +619,20 @@ func TestPauseResume(t *testing.T) {
 	if task.DownloadedBytes == 0 {
 		t.Errorf("paused with 0 bytes downloaded")
 	}
+	// The worker reconciles downloadedBytes from the .part file as it
+	// unwinds after the cancel lands; wait for that reconcile instead
+	// of asserting on the first sighting of "paused" (Pause flips the
+	// row before the worker unwinds, so the row can still lag the file
+	// by one throttled progress frame).
+	waitFor(t, 5*time.Second, ".part size == task downloaded", func() bool {
+		task, err := svc.GetTask(id)
+		if err != nil {
+			return false
+		}
+		part, err := os.Stat(task.PartPath)
+		return err == nil && part.Size() == task.DownloadedBytes
+	})
+	task, _ = svc.GetTask(id)
 	part, err := os.Stat(task.PartPath)
 	if err != nil || part.Size() != task.DownloadedBytes {
 		t.Errorf(".part size = %v, task downloaded = %d", part, task.DownloadedBytes)
@@ -736,7 +750,19 @@ func TestPauseAllRunningMixed(t *testing.T) {
 		t.Fatal("paused running task has 0 bytes downloaded")
 	}
 	// The .part file survives the pause, byte-identical to the row, so
-	// the task can resume instead of restarting.
+	// the task can resume instead of restarting. Wait for the worker's
+	// unwind reconcile (see TestPauseResume): the row can lag the file
+	// by one throttled progress frame at the first sighting of
+	// "paused".
+	waitFor(t, 5*time.Second, ".part size == task downloaded", func() bool {
+		task, err := svc.GetTask(runID)
+		if err != nil {
+			return false
+		}
+		part, err := os.Stat(task.PartPath)
+		return err == nil && part.Size() == task.DownloadedBytes
+	})
+	run, _ = svc.GetTask(runID)
 	part, err := os.Stat(run.PartPath)
 	if err != nil || part.Size() != run.DownloadedBytes {
 		t.Fatalf(".part size = %v, task downloaded = %d", part, run.DownloadedBytes)
@@ -772,6 +798,14 @@ func TestCancel(t *testing.T) {
 		t.Fatalf("Cancel: %v", err)
 	}
 	task := waitTaskStatus(t, svc, id, StatusCanceled)
+	// The worker deletes the .part as it unwinds after the cancel
+	// lands (Cancel's own Remove runs while the worker still holds
+	// the file open, which fails on Windows); wait for that delete
+	// instead of asserting on the first sighting of "canceled".
+	waitFor(t, 5*time.Second, ".part removed after cancel", func() bool {
+		_, err := os.Stat(task.PartPath)
+		return os.IsNotExist(err)
+	})
 	if _, err := os.Stat(task.PartPath); !os.IsNotExist(err) {
 		t.Errorf(".part still exists after cancel")
 	}
@@ -883,6 +917,12 @@ func TestSQLiteBackendPersistence(t *testing.T) {
 	if err != nil {
 		t.Skipf("sqlite engine unavailable in this environment: %v", err)
 	}
+	// Close via Cleanup, not at the end of the body: if the test fails
+	// mid-way (t.Fatalf skips the rest of the body), the DB must still
+	// be closed before TempDir removal — on Windows an open SQLite
+	// file cannot be deleted and the cleanup error masks the real
+	// failure. Same pattern as index/library tests.
+	t.Cleanup(func() { _ = st.Close() })
 	svc, err := NewService(st, WithDownloadDir(t.TempDir()), WithAppKey(fakeAppKey), WithNodes(srv.URL))
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
@@ -901,6 +941,7 @@ func TestSQLiteBackendPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
+	t.Cleanup(func() { _ = st2.Close() })
 	svc2, err := NewService(st2, WithDownloadDir(t.TempDir()), WithAppKey(fakeAppKey), WithNodes(srv.URL))
 	if err != nil {
 		t.Fatalf("NewService 2: %v", err)
@@ -912,8 +953,6 @@ func TestSQLiteBackendPersistence(t *testing.T) {
 	if task.Status != StatusCompleted || task.DownloadedBytes != int64(len(content)) {
 		t.Errorf("reopened task = %+v, want completed/%d", task, len(content))
 	}
-	_ = st.Close()
-	_ = st2.Close()
 }
 
 func TestMemoryBackendNotPersistent(t *testing.T) {

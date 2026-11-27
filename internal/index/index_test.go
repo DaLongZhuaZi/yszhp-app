@@ -337,14 +337,15 @@ func TestSyncInBackgroundSuccess(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		gen, count, lastErr := svc.IndexStatus()
-		if count == 10 {
-			if gen != "2026-11-28T03:40:00Z" || lastErr != "" {
-				t.Fatalf("IndexStatus = %q/%d/%q", gen, count, lastErr)
-			}
+		// The completion signal is the recorded generated_at, not the
+		// node count: IngestIndex writes the nodes (count becomes 10)
+		// before it records sync_meta, so polling on count alone can
+		// observe 10 with generated_at still empty.
+		if gen == "2026-11-28T03:40:00Z" && count == 10 && lastErr == "" {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("background sync did not finish within 5s (count=%d err=%q)", count, lastErr)
+			t.Fatalf("background sync did not finish within 5s (gen=%q count=%d err=%q)", gen, count, lastErr)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

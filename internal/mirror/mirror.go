@@ -615,7 +615,9 @@ func (s *Service) nextEpoch(taskID string) int64 {
 // It returns the fresh row for the caller to mutate. A stale attempt
 // (paused, then resumed by a newer attempt that already completed the
 // file) fails this check, so its post-attempt persist can never flip
-// the newer state back to paused/failed.
+// the newer state back to paused/failed. Used by the retry path, where
+// a paused/canceled row must never be flipped back to failed or
+// re-queued; the pause/cancel unwind path uses ownsUnwind instead.
 func (s *Service) ownsTask(taskID string, epoch int64) (DownloadTask, bool) {
 	cur, err := s.tasks.Get(context.Background(), taskID)
 	if err != nil {
@@ -629,6 +631,35 @@ func (s *Service) ownsTask(taskID string, epoch int64) (DownloadTask, bool) {
 	owned := s.attemptEpoch[taskID] == epoch
 	s.mu.Unlock()
 	return cur, owned
+}
+
+// ownsUnwind re-reads the task row and reports whether this attempt's
+// unwind may persist its terminal outcome: the recorded attempt epoch
+// must still match (no newer attempt has started since), and the row
+// must still be Running or already in the status this unwind is
+// recording. Pause/Cancel flip the row to Paused/Canceled *before*
+// canceling the attempt context, so by unwind time the row is usually
+// no longer Running — requiring Running here (as ownsTask does) would
+// skip the reconcile that makes the row match the .part file on disk,
+// leaving downloadedBytes behind the bytes actually written (the
+// progress persist runs on a 250ms throttle). A stale attempt fails
+// the epoch check, so it can never clobber a newer attempt's state.
+func (s *Service) ownsUnwind(taskID string, epoch int64, status string) (DownloadTask, bool) {
+	cur, err := s.tasks.Get(context.Background(), taskID)
+	if err != nil {
+		log.Printf("mirror: ownsUnwind %s: %v", taskID, err)
+		return DownloadTask{}, false
+	}
+	s.mu.Lock()
+	owned := s.attemptEpoch[taskID] == epoch
+	s.mu.Unlock()
+	if !owned {
+		return DownloadTask{}, false
+	}
+	if cur.Status == StatusRunning || cur.Status == status {
+		return cur, true
+	}
+	return DownloadTask{}, false
 }
 
 // runTask executes one task to a terminal state (completed / paused /
@@ -663,12 +694,19 @@ func (s *Service) runTask(t DownloadTask, epoch int64) {
 			}
 			return
 		case errors.Is(err, errPaused):
-			if cur, ok := s.ownsTask(t.ID, epoch); ok {
+			if cur, ok := s.ownsUnwind(t.ID, epoch, StatusPaused); ok {
 				s.persistStatus(&cur, StatusPaused, "")
 			}
 			return
 		case errors.Is(err, errCanceled):
-			if cur, ok := s.ownsTask(t.ID, epoch); ok {
+			if cur, ok := s.ownsUnwind(t.ID, epoch, StatusCanceled); ok {
+				// The .part handle is closed by now
+				// (downloadAttempt has returned). Cancel's own
+				// Remove ran while the worker still held the
+				// file open, which fails on Windows, so delete
+				// it here; otherwise the .part survives the
+				// cancel on Windows.
+				_ = os.Remove(cur.PartPath)
 				s.persistStatus(&cur, StatusCanceled, "")
 			}
 			return
@@ -718,12 +756,14 @@ func (s *Service) persistStatus(t *DownloadTask, status, errMsg string) {
 	if errMsg != "" {
 		t.ErrorMessage = errMsg
 	}
-	// downloadedBytes is re-read from the .part file so the row matches
-	// disk even if the attempt died mid-write.
-	if size, err := partSize(t.PartPath); err == nil {
-		t.DownloadedBytes = size
-	} else if status == StatusCanceled {
+	if status == StatusCanceled {
+		// The .part is gone (deleted by the caller on the cancel
+		// path); a canceled task never reports stale bytes.
 		t.DownloadedBytes = 0
+	} else if size, err := partSize(t.PartPath); err == nil {
+		// downloadedBytes is re-read from the .part file so the row matches
+		// disk even if the attempt died mid-write.
+		t.DownloadedBytes = size
 	}
 	t.UpdatedAt = time.Now().UnixMilli()
 	if err := s.tasks.Update(context.Background(), t); err != nil {

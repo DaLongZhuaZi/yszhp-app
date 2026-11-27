@@ -241,6 +241,17 @@ func (s *Service) streamBody(ctx context.Context, t *DownloadTask, body io.Reade
 				if err := f.Sync(); err != nil {
 					return outcomeNodeFailed, fmt.Errorf("sync .part: %w", err)
 				}
+				// Close before promoting: finishDownload renames
+				// .part onto the final path, and on Windows a
+				// rename of an open file fails ("The process
+				// cannot access the file because it is being
+				// used by another process"), so every download
+				// that reached EOF failed to complete there.
+				// The deferred f.Close below then runs a second
+				// time; that close is a harmless no-op.
+				if err := f.Close(); err != nil {
+					return outcomeNodeFailed, fmt.Errorf("close .part: %w", err)
+				}
 				// Finished: promote .part to the final file.
 				if err := s.finishDownload(t); err != nil {
 					return outcomeNodeFailed, err
@@ -274,10 +285,20 @@ func (s *Service) promotePart(t *DownloadTask) (responseOutcome, error) {
 
 // finishDownload renames .part to the final file (fsyncing the directory
 // entry is best-effort) and persists status completed with a final
-// progress frame.
+// progress frame. The caller must have closed the .part handle first:
+// on Windows a rename of an open file fails.
 func (s *Service) finishDownload(t *DownloadTask) error {
 	if err := os.MkdirAll(filepath.Dir(t.LocalPath), 0o755); err != nil {
 		return fmt.Errorf("mkdir download dir: %w", err)
+	}
+	// Windows also refuses to rename over an existing file: a
+	// re-download of an already-completed file must clear the old
+	// target first. The target is never open here (the .part handle
+	// was closed by the caller, and the 416 path never opened it).
+	if _, err := os.Stat(t.LocalPath); err == nil {
+		if err := os.Remove(t.LocalPath); err != nil {
+			return fmt.Errorf("promote .part: remove existing %s: %w", t.LocalPath, err)
+		}
 	}
 	if err := os.Rename(t.PartPath, t.LocalPath); err != nil {
 		return fmt.Errorf("promote .part: %w", err)

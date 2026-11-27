@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -547,7 +548,13 @@ func TestGetStorageInfo(t *testing.T) {
 	if info.LimitBytes != DefaultLimitBytes {
 		t.Fatalf("limit = %d, want %d", info.LimitBytes, DefaultLimitBytes)
 	}
-	if info.FreeBytes < 0 {
+	if runtime.GOOS == "windows" {
+		// Windows has no free-space probe (disk_free_windows.go):
+		// -1 means "unknown", by design — never a negative real value.
+		if info.FreeBytes != -1 {
+			t.Fatalf("FreeBytes = %d, want -1 (unknown) on Windows", info.FreeBytes)
+		}
+	} else if info.FreeBytes < 0 {
 		t.Fatalf("FreeBytes = %d, want >= 0 on Linux", info.FreeBytes)
 	}
 }
