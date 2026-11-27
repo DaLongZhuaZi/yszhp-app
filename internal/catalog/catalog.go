@@ -71,6 +71,12 @@ type Service struct {
 	httpClient *http.Client
 	limiter    *RequestRateLimiter
 	store      store.Store // optional: attached for RefreshDirectory caching
+	// pinyinKeys generates the pinyin index keys for a node (input is
+	// "$subject $name", or just the name for root-level children, mirroring
+	// Flutter catalog_repository.dart _toCompanion). It is injected by the
+	// caller (main.go wires search.BuildPinyinKeys) so this package does
+	// not import the search package; nil leaves the keys empty.
+	pinyinKeys func(input string) (full, abbr string)
 }
 
 // Option configures a Service.
@@ -91,6 +97,13 @@ func WithLimiter(l *RequestRateLimiter) Option {
 // SearchRemote work store-free.
 func WithStore(st store.Store) Option {
 	return func(s *Service) { s.store = st }
+}
+
+// WithPinyinKeys attaches the pinyin-key generator used by
+// RefreshDirectory when writing nodes to the index. Without it the keys
+// stay empty (the pre-search behaviour).
+func WithPinyinKeys(fn func(input string) (full, abbr string)) Option {
+	return func(s *Service) { s.pinyinKeys = fn }
 }
 
 // NewService builds a Catalog service bound to an Auth service (which owns
@@ -189,8 +202,8 @@ func (s *Service) ListDirectory(ctx context.Context, path string, page, perPage 
 // RefreshDirectory is the SWR single-layer refresh: list the directory
 // remotely, then atomically replace its cached children in the store
 // (store.ReplaceDirectoryChildren, which also refreshes the FTS rows).
-// Pinyin keys are left empty here: pinyin generation belongs to the search
-// index layer (plan §5 pinyin_utils row), not to the catalog fetch.
+// Pinyin keys come from the injected generator (search.BuildPinyinKeys
+// via WithPinyinKeys); without one they stay empty.
 func (s *Service) RefreshDirectory(ctx context.Context, path string, page, perPage int) (ListResult, error) {
 	if s.store == nil {
 		return ListResult{}, errors.New("catalog: no store attached")
@@ -213,6 +226,17 @@ func (s *Service) RefreshDirectory(ctx context.Context, path string, page, perPa
 		if !it.IsDir {
 			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(it.Name)), ".")
 		}
+		// Pinyin source mirrors Flutter catalog_repository.dart
+		// _toCompanion: "$subject $name", except root-level children
+		// (parentPath '/') which use just the name.
+		var pinyinFull, pinyinAbbr string
+		if s.pinyinKeys != nil {
+			source := it.Name
+			if subject != "" && normalized != "/" {
+				source = subject + " " + it.Name
+			}
+			pinyinFull, pinyinAbbr = s.pinyinKeys(source)
+		}
 		nodes = append(nodes, store.FsNode{
 			Path:        joinLogicalPath(normalized, it.Name),
 			ParentPath:  normalized,
@@ -224,6 +248,8 @@ func (s *Service) RefreshDirectory(ctx context.Context, path string, page, perPa
 			Ext:         ext,
 			Fingerprint: it.Fingerprint(),
 			HashInfo:    it.HashInfo,
+			PinyinFull:  pinyinFull,
+			PinyinAbbr:  pinyinAbbr,
 		})
 	}
 	if err := s.store.ReplaceDirectoryChildren(ctx, normalized, nodes); err != nil {

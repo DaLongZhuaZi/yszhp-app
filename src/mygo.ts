@@ -40,6 +40,21 @@ export interface ListResult {
   header: string;
 }
 
+/**
+ * SearchResultItem is one local or remote search hit. Via records which
+ * route produced it ("fts" | "like" | "mixed" | "remote"); Source records
+ * where it came from ("local" | "remote").
+ */
+export interface SearchResultItem {
+  path: string;
+  name: string;
+  subject: string;
+  isDir: boolean;
+  size: number;
+  via: string;
+  source: string;
+}
+
 /** UserInfo mirrors OpenList /api/me (openlist_client.dart OpenListUserInfo). */
 export interface UserInfo {
   id: number;
@@ -89,8 +104,8 @@ export const Catalog = {
    * RefreshDirectory is the SWR single-layer refresh: list the directory
    * remotely, then atomically replace its cached children in the store
    * (store.ReplaceDirectoryChildren, which also refreshes the FTS rows).
-   * Pinyin keys are left empty here: pinyin generation belongs to the search
-   * index layer (plan §5 pinyin_utils row), not to the catalog fetch.
+   * Pinyin keys come from the injected generator (search.BuildPinyinKeys
+   * via WithPinyinKeys); without one they stay empty.
    */
   refreshDirectory: bind<[string, number, number], ListResult>("Catalog.RefreshDirectory", (path: string, page: number, perPage: number) => [path, page, perPage]),
   /**
@@ -98,4 +113,32 @@ export const Catalog = {
    * searchRemote). Defaults: parent="/", scope=0, page=1, perPage=50.
    */
   searchRemote: bind<[string, string, number, number, number], FsItem[]>("Catalog.SearchRemote", (keywords: string, parent: string, scope: number, page: number, perPage: number) => [keywords, parent, scope, page, perPage]),
+} as const;
+
+/**
+ * Service is the M1 search service (plan §4): local FTS + LIKE search
+ * over the store's SQLite index, remote OpenList search with write-back.
+ */
+export const Search = {
+  /**
+   * SearchLocal runs the plan's local search: whitespace-split tokens
+   * combined with AND, each token routed by searchLocal (>=3 runes FTS
+   * MATCH, 1-2 runes LIKE + pinyin fields), subjectFilter and onlyOffline
+   * filtering, limit default 100, ordered is_dir ASC, LENGTH(path) ASC,
+   * name ASC (plan §4 Search row; mirrors Flutter search_service.dart
+   * searchLocal, minus the cached_files join which is an M3 table).
+   *
+   * An empty query with no filters returns no rows. An empty query with a
+   * filter returns the filtered rows.
+   */
+  searchLocal: bind<[string, string, boolean, number], SearchResultItem[]>("Search.SearchLocal", (query: string, subjectFilter: string, onlyOffline: boolean, limit: number) => [query, subjectFilter, onlyOffline, limit]),
+  /**
+   * SearchRemote runs the remote OpenList search (scope 0, defaults
+   * parent='/', page=1, perPage=50) and writes hits back into the local
+   * index via the store, with pinyin keys (mirrors Flutter
+   * search_service.dart searchRemote: keys from "$subject $name").
+   * The returned items are re-read from the store, so a caller can
+   * immediately find them with SearchLocal.
+   */
+  searchRemote: bind<[string, string, number, number], SearchResultItem[]>("Search.SearchRemote", (query: string, parent: string, page: number, perPage: number) => [query, parent, page, perPage]),
 } as const;

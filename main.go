@@ -9,6 +9,7 @@ import (
 	"yszhp-mygo-spike/internal/auth"
 	"yszhp-mygo-spike/internal/catalog"
 	"yszhp-mygo-spike/internal/config"
+	"yszhp-mygo-spike/internal/search"
 	"yszhp-mygo-spike/internal/store"
 )
 
@@ -34,9 +35,16 @@ func main() {
 	// native Keystore/Keychain module replaces it without touching Auth.
 	tokenStore := auth.NewMemoryTokenStore()
 	authSvc := auth.NewService(tokenStore)
-	catalogSvc := catalog.NewService(authSvc, catalog.WithStore(openStore()))
+	st := openStore()
+	catalogSvc := catalog.NewService(authSvc, catalog.WithStore(st),
+		catalog.WithPinyinKeys(func(input string) (string, string) {
+			keys := search.BuildPinyinKeys(input)
+			return keys.Full, keys.Abbr
+		}))
+	searchSvc := search.NewService(st, catalogSvc)
 	mygo.BindAs("Auth", auth.NewAPI(authSvc))
 	mygo.BindAs("Catalog", catalogSvc)
+	mygo.BindAs("Search", searchSvc)
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
