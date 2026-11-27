@@ -10,6 +10,7 @@ import (
 	"yszhp-mygo-spike/internal/catalog"
 	"yszhp-mygo-spike/internal/config"
 	"yszhp-mygo-spike/internal/search"
+	"yszhp-mygo-spike/internal/securestore"
 	"yszhp-mygo-spike/internal/store"
 	"yszhp-mygo-spike/internal/system"
 )
@@ -32,9 +33,16 @@ func main() {
 	}
 
 	// M1 services (binding registration only; implementations live in
-	// internal/). Token storage is the memory TokenStore for now; the
-	// native Keystore/Keychain module replaces it without touching Auth.
-	tokenStore := auth.NewMemoryTokenStore()
+	// internal/). Token storage is the native Keystore-backed store
+	// (internal/securestore); the memory TokenStore is only the fallback
+	// when the platform has no native implementation, and tokens in it
+	// do not survive a restart.
+	tokenStore, nativeStore := securestore.NewTokenStore()
+	if nativeStore {
+		log.Print("securestore: native Keystore token store")
+	} else {
+		log.Print("securestore: native store unavailable; using memory token store (tokens will not survive restart)")
+	}
 	authSvc := auth.NewService(tokenStore)
 	st := openStore()
 	catalogSvc := catalog.NewService(authSvc, catalog.WithStore(st),
