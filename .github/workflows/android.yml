@@ -37,6 +37,9 @@ jobs:
           getent hosts repo.maven.apache.org || nslookup repo.maven.apache.org || true
           env | grep -i proxy || echo "no proxy env"
       - name: Build Android APK
+        env:
+          # App key (X-App-Key) injected at link time; never in the repo.
+          MYGO_LDFLAGS: "-X main.appKey=${{ secrets.MIRROR_APP_KEY }}"
         run: ./node_modules/.bin/mygo build -platform android/amd64
       - name: Upload APK
         uses: actions/upload-artifact@v4

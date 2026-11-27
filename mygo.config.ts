@@ -12,6 +12,14 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
+  // M0.5 smoke only: mock update feed (see mock-feed/README.md). The
+  // updater smoke uses mygo.Updater.SetSource with the embedded manifest,
+  // so this URL is never fetched by the smoke; it only enables updates in
+  // the build (public key baked via -ldflags by `mygo build`).
+  updates: {
+    publicKey: "vO+A4LbUcyvJCRfebgAhQ0gkEygmjZIo63zEzRkYrJQ=",
+    url: "https://raw.githubusercontent.com/DaLongZhuaZi/yszhp-app/mygo-spike/mock-feed",
+  },
   // Phones: `mygo dev -platform ios` and `-platform android` run the app on a
   // simulator, an emulator or a device (`mygo devices` lists them, and
   // `mygo doctor` tells what is missing). What devices and stores need:
