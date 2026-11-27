@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/fetch"
+	"github.com/egoist/mygo/plugins/updater"
 )
 
 // Greeter is callable from the frontend: `mygo generate` turns its methods
@@ -86,8 +88,19 @@ func (Mirror) DownloadSmoke() SmokeResult {
 var Tick = mygo.NewEvent[time.Time]("tick")
 
 func main() {
+	// M0.5: page-driven Fetch plugin (the smoke's fetch calls run through it).
+	mygo.Use(fetch.Plugin)
+	// M0.5: updater plugin with automatic checks off; the smoke triggers
+	// checks explicitly against the mock feed (see smoke.go).
+	mygo.Use(updater.New(updater.Options{DisableAutomaticChecks: true}))
+	// The updater smoke reads the embedded mock feed, never the network.
+	mygo.Updater.SetSource(mockFeed{})
+	// The background smoke's task handler must exist before App.Run.
+	registerBackgroundHandler()
+
 	mygo.Bind(Greeter{})
 	mygo.Bind(Mirror{})
+	mygo.Bind(Smoke{})
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{

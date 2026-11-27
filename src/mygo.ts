@@ -4,6 +4,46 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+/** BgResult is the outcome of scheduling the background task. */
+export interface BgResult {
+  accepted: boolean;
+  error: string;
+}
+
+/** BgStatus is the polled state of the background smoke check. */
+export interface BgStatus {
+  scheduled: boolean;
+  schedErr: string;
+  ran: boolean;
+  lastRun: string;
+}
+
+/** PdfResult is the outcome of preparing the PDF for pdf.js. */
+export interface PdfResult {
+  url: string;
+  bytes: number;
+  ok: boolean;
+  error: string;
+}
+
+/** PrefResult is the outcome of the Preferences smoke check. */
+export interface PrefResult {
+  roundTrip: boolean;
+  keysSeen: boolean;
+  deleted: boolean;
+  error: string;
+}
+
+/** SQLiteResult is the outcome of the SQLite smoke check. */
+export interface SQLiteResult {
+  version: string;
+  fts5: boolean;
+  trigramRows: Record<string, number>;
+  likeRows: Record<string, number>;
+  routed: Record<string, string>;
+  error: string;
+}
+
 /** SmokeResult is the outcome of the smoke download. */
 export interface SmokeResult {
   status: number;
@@ -18,6 +58,22 @@ export interface SystemInfo {
   os: string;
   arch: string;
   goVersion: string;
+}
+
+/** UpdaterStatus is the polled state of the updater smoke check. */
+export interface UpdaterStatus {
+  done: boolean;
+  enabled: boolean;
+  version: string;
+  error: string;
+}
+
+/** WatchResult is the outcome of the Watch smoke check. */
+export interface WatchResult {
+  seen: boolean;
+  op: string;
+  path: string;
+  error: string;
 }
 
 // ---- Services ----
@@ -41,6 +97,66 @@ export const Mirror = {
    * the byte count. The expected file is 380042 bytes.
    */
   downloadSmoke: bind<[], SmokeResult>("Mirror.DownloadSmoke", () => []),
+} as const;
+
+/** Smoke runs the M0.5 plugin smoke checks. */
+export const Smoke = {
+  /**
+   * AppKey returns the mirror X-App-Key for the page's @mygo-plugins/fetch
+   * calls. The Fetch plugin is page-driven: the page sets the header, so
+   * the page needs the value. The key is already compiled into the APK, so
+   * handing it to the app's own page adds no exposure; M1's Go-side
+   * download engine will keep the key out of the page entirely.
+   */
+  appKey: bind<[], string>("Smoke.AppKey", () => []),
+  /** AppKeySet reports whether a key was injected at build time. */
+  appKeySet: bind<[], boolean>("Smoke.AppKeySet", () => []),
+  /**
+   * BackgroundSchedule asks the system (WorkManager on Android) to run the
+   * m05-sync task once, after 15s. Schedule must run off the main goroutine,
+   * so this returns at once; poll BackgroundStatus for the outcome.
+   */
+  backgroundSchedule: bind<[], BgResult>("Smoke.BackgroundSchedule", () => []),
+  /**
+   * BackgroundStatus reports whether Schedule succeeded and whether the
+   * task has run (the handler records its run time in Preferences).
+   */
+  backgroundStatus: bind<[], BgStatus>("Smoke.BackgroundStatus", () => []),
+  /**
+   * PdfPrepare downloads the smoke PDF into the app's user-data directory
+   * (once) and registers the yszhp-files:// protocol serving that directory
+   * via mygo.FileServer (Range-capable). The frontend loads it with pdf.js.
+   */
+  pdfPrepare: bind<[], PdfResult>("Smoke.PdfPrepare", () => []),
+  /**
+   * PdfRangeRequests reports how many Range requests pdf.js made to the
+   * yszhp-files:// protocol handler (evidence of chunked page loading).
+   */
+  pdfRangeRequests: bind<[], number>("Smoke.PdfRangeRequests", () => []),
+  /** PreferencesSmoke round-trips a value through the Preferences plugin. */
+  preferencesSmoke: bind<[], PrefResult>("Smoke.PreferencesSmoke", () => []),
+  /**
+   * SQLiteSmoke creates the M1 tables (subset) + FTS5 trigram virtual table,
+   * inserts sample rows, and runs the plan's short-word cases:
+   * '高数' (LIKE), '线代' (LIKE), 'gs' (LIKE on pinyin), '高等数学' (FTS).
+   */
+  sqLiteSmoke: bind<[], SQLiteResult>("Smoke.SQLiteSmoke", () => []),
+  /**
+   * UpdaterSmoke starts an update check against the mock feed on a
+   * goroutine; poll UpdaterStatus for the outcome. The mock manifest
+   * advertises version 0.2.0 over the running 0.1.0.
+   */
+  updaterSmoke: bind<[], BgResult>("Smoke.UpdaterSmoke", () => []),
+  /**
+   * UpdaterStatus reports whether the check finished and which version the
+   * mock feed offered.
+   */
+  updaterStatus: bind<[], UpdaterStatus>("Smoke.UpdaterStatus", () => []),
+  /**
+   * WatchSmoke watches a scratch directory, creates a file in it, and
+   * reports whether the change event arrived within 5s.
+   */
+  watchSmoke: bind<[], WatchResult>("Smoke.WatchSmoke", () => []),
 } as const;
 
 // ---- Events ----
