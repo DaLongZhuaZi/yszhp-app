@@ -12,6 +12,8 @@ import (
 	"yszhp-mygo-spike/internal/index"
 	"yszhp-mygo-spike/internal/library"
 	"yszhp-mygo-spike/internal/mirror"
+	"yszhp-mygo-spike/internal/office"
+	"yszhp-mygo-spike/internal/reader"
 	"yszhp-mygo-spike/internal/search"
 	"yszhp-mygo-spike/internal/securestore"
 	"yszhp-mygo-spike/internal/store"
@@ -112,6 +114,32 @@ func main() {
 				mygo.Use(library.WatchPlugin(vaultDir))
 			}
 			library.RegisterBackgroundHandlers(libSvc, indexSvc.Refresh)
+			// M4 reader: serves already-downloaded vault files to the
+			// pdf.js frontend over the yszhp-files:// scheme (Range
+			// capable). The scheme must be registered before the
+			// window is created (mygo.App.Run below); the binding
+			// itself only reads cached_files. A creation failure only
+			// disables the in-app reader; the app still boots.
+			readerSvc, rerr := reader.NewService(p.DB())
+			if rerr != nil {
+				log.Printf("reader: cannot create service (%v); PDF reader unavailable", rerr)
+			} else {
+				mygo.BindAs("Reader", readerSvc)
+			}
+			// M4 office: resolves one remote path to its index node
+			// + local download state for the four-level Office
+			// viewer page. Same degrade-gracefully pattern.
+			officeSvc, oerr := office.NewService(st, p.DB())
+			if oerr != nil {
+				log.Printf("office: cannot create service (%v); Office viewer unavailable", oerr)
+			} else {
+				mygo.BindAs("Office", officeSvc)
+			}
+			if vaultDir != "" {
+				if err := reader.RegisterFileScheme(vaultDir); err != nil {
+					log.Printf("reader: file scheme unavailable (%v)", err)
+				}
+			}
 		}
 	} else {
 		log.Print("library: store has no SQLite database; offline library unavailable")

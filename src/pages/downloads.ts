@@ -21,6 +21,8 @@ import {
   type DownloadProgress,
   type DownloadTask,
 } from "../services/download";
+import { navigate, officeUrl, pdfUrl } from "../router";
+import { isOfficeDocument } from "./office-viewer";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
 
@@ -171,6 +173,25 @@ export function renderDownloadsPage(container: HTMLElement): () => void {
         const s = document.createElement("span");
         s.textContent = progressText(t);
         actions.appendChild(s);
+      }
+      // M4: a completed row opens its reader. Only completed rows
+      // are clickable (they carry no action buttons, so there is no
+      // click conflict); other states keep their pause/resume/cancel
+      // buttons and no row click.
+      if (t.status === "completed") {
+        row.style.cursor = "pointer";
+        row.addEventListener("click", () => {
+          if (!alive) return;
+          const i = t.fileName.lastIndexOf(".");
+          const ext = i > 0 ? t.fileName.slice(i + 1).toLowerCase() : "";
+          if (ext === "pdf") {
+            navigate(pdfUrl(t.remotePath));
+          } else if (isOfficeDocument(t.fileName)) {
+            navigate(officeUrl(t.remotePath));
+          } else {
+            showToast("暂不支持打开此格式");
+          }
+        });
       }
       row.appendChild(actions);
       list.appendChild(row);

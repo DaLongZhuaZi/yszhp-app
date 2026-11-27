@@ -90,12 +90,53 @@ export interface FsItem {
   parentPath?: string;
 }
 
+export interface FsNode {
+  path: string;
+  parentPath: string;
+  name: string;
+  size: number;
+  modified?: string;
+  isDir: boolean;
+  subject: string;
+  ext: string;
+  fingerprint: string;
+  hashInfo: string;
+  companionPdfPath?: string;
+  pinyinFull: string;
+  pinyinAbbr: string;
+  cachedAt: string;
+}
+
 /** ListResult is one (possibly multi-page) directory listing. */
 export interface ListResult {
   items: FsItem[];
   total: number;
   readme: string;
   header: string;
+}
+
+/**
+ * PreparedFile is what Prepare returns for one remote path. It is the
+ * JSON shape the Reader binding exposes to the frontend.
+ */
+export interface PreparedFile {
+  /**
+   * LocalPath is the vault path from cached_files ("" when the file
+   * was never downloaded).
+   */
+  localPath: string;
+  /**
+   * FileURL is the yszhp-files:// URL pdf.js fetches (always built,
+   * even when the file is not downloaded yet).
+   */
+  fileUrl: string;
+  /**
+   * SizeBytes is the on-disk size when downloaded, else the size
+   * recorded in cached_files (0 when there is no row at all).
+   */
+  sizeBytes: number;
+  /** Downloaded reports whether the file is on disk right now. */
+  downloaded: boolean;
 }
 
 /** ReadingProgress is one row of reading_progress. */
@@ -116,6 +157,32 @@ export interface RecentItem {
   lastOpenedAt: number;
   lastPage: number;
   totalPages: number;
+}
+
+/**
+ * Resolution is the result contract for the Office.Resolve binding
+ * (NOT implemented in this package — the coordinator wires it in
+ * main.go, see the wiring note in the M4 worker-B report).
+ *
+ * Resolve takes one remote (logical) path, e.g. "/中文类/复习资料/foo.docx",
+ * and returns:
+ *   - Node: the fs_nodes row for that path (store.GetNode), carrying
+ *     CompanionPDFPath when a companion PDF was linked at ingest.
+ *   - LocalPath: the cached_files.local_path for that remote path, or
+ *     "" when the file has never been downloaded.
+ *   - CompanionLocalPath: the cached_files.local_path for the companion
+ *     PDF path, or "" when the companion has never been downloaded (or
+ *     there is no companion).
+ *
+ * Errors: store.ErrNodeNotFound (wrapped) when the path is not in the
+ * local index. A missing cached_files row is NOT an error — it is an
+ * empty LocalPath / CompanionLocalPath. Resolve performs no download
+ * and no network call.
+ */
+export interface Resolution {
+  node: FsNode;
+  localPath: string;
+  companionLocalPath: string;
 }
 
 /**
@@ -306,6 +373,38 @@ export const Library = {
    * present (returns false), inserts it otherwise (returns true).
    */
   toggleFavorite: bind<[string, string, boolean, string, number], boolean>("Library.ToggleFavorite", (remotePath: string, name: string, isDir: boolean, subject: string, size: number) => [remotePath, name, isDir, subject, size]),
+} as const;
+
+/**
+ * Service is the Reader binding. It only reads cached_files (owned by
+ * internal/library); it never writes the registry.
+ */
+export const Reader = {
+  /** FileURL is the binding method form of the package-level FileURL. */
+  fileURL: bind<[string], string>("Reader.FileURL", (remotePath: string) => [remotePath]),
+  /**
+   * Prepare resolves remotePath against cached_files and returns the
+   * file's local state. A file that was never downloaded (no row, or a
+   * row whose local file is gone from disk) returns Downloaded=false
+   * with no error — the frontend shows the not-downloaded state and
+   * offers a download instead of failing. Only a malformed remote path
+   * or a database error is an error.
+   */
+  prepare: bind<[string], PreparedFile>("Reader.Prepare", (remotePath: string) => [remotePath]),
+} as const;
+
+/**
+ * Service is the Office binding. It reads fs_nodes (through the Store
+ * interface) and cached_files (raw SQL on the same *sqlite.DB).
+ */
+export const Office = {
+  /**
+   * Resolve returns the index node for remotePath plus the local paths
+   * of the file and its companion PDF ("" when never downloaded). Only
+   * a malformed path, a database error, or an unknown path
+   * (store.ErrNodeNotFound, wrapped) is an error.
+   */
+  resolve: bind<[string], Resolution>("Office.Resolve", (remotePath: string) => [remotePath]),
 } as const;
 
 /**

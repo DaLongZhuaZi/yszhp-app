@@ -14,6 +14,8 @@ export type Route =
   | { name: "downloads"; page: "downloads" }
   | { name: "library" }
   | { name: "login" }
+  | { name: "pdf"; remote: string }
+  | { name: "office"; remote: string }
   | { name: "placeholder"; page: "settings" };
 
 const PLACEHOLDERS = ["settings"] as const;
@@ -34,6 +36,12 @@ export function parseHash(hash: string): Route {
   if (pathPart === "/login") {
     return { name: "login" };
   }
+  if (pathPart === "/pdf") {
+    return { name: "pdf", remote: params.get("remote") ?? "" };
+  }
+  if (pathPart === "/office") {
+    return { name: "office", remote: params.get("remote") ?? "" };
+  }
   if ((PLACEHOLDERS as readonly string[]).includes(pathPart.slice(1))) {
     return {
       name: "placeholder",
@@ -50,6 +58,14 @@ export function catalogUrl(path: string): string {
 
 export function searchUrl(q: string): string {
   return q === "" ? "#/search" : `#/search?q=${encodeURIComponent(q)}`;
+}
+
+export function pdfUrl(remotePath: string): string {
+  return `#/pdf?remote=${encodeURIComponent(remotePath)}`;
+}
+
+export function officeUrl(remotePath: string): string {
+  return `#/office?remote=${encodeURIComponent(remotePath)}`;
 }
 
 export function navigate(hash: string): void {

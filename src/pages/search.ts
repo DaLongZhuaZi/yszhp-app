@@ -9,7 +9,8 @@
 // lives in the Preferences plugin through the System binding (Go-side
 // only, M0.5 verified); see internal/system/preferences.go.
 import { Search, System, type SearchResultItem } from "../mygo";
-import { catalogUrl, navigate, replaceHash, searchUrl } from "../router";
+import { catalogUrl, navigate, officeUrl, pdfUrl, replaceHash, searchUrl } from "../router";
+import { isOfficeDocument } from "./office-viewer";
 import { createFileRow, formatSize } from "../components/file-row";
 import { createSearchBox } from "../components/search-box";
 import { showToast } from "../components/toast";
@@ -46,6 +47,11 @@ async function recordHistory(q: string): Promise<string[]> {
 function parentPath(path: string): string {
   const i = path.lastIndexOf("/");
   return i <= 0 ? "/" : path.slice(0, i);
+}
+
+function extOf(name: string): string {
+  const i = name.lastIndexOf(".");
+  return i > 0 ? name.slice(i + 1).toLowerCase() : "";
 }
 
 function skeleton(parent: HTMLElement, rows = 6): void {
@@ -137,7 +143,20 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
           },
           {
             index: i,
-            onClick: () => navigate(catalogUrl(parentPath(it.path))),
+            // M4: PDF and Office files open in their readers;
+            // directories and other files jump to the containing
+            // directory, as before.
+            onClick: () => {
+              if (it.isDir) {
+                navigate(catalogUrl(parentPath(it.path)));
+              } else if (extOf(it.name) === "pdf") {
+                navigate(pdfUrl(it.path));
+              } else if (isOfficeDocument(it.name)) {
+                navigate(officeUrl(it.path));
+              } else {
+                navigate(catalogUrl(parentPath(it.path)));
+              }
+            },
           },
         ),
       );

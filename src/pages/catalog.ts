@@ -8,10 +8,12 @@
 // shows the empty state + Retry (UI study §2.5); a genuinely empty
 // subdirectory shows "这个目录是空的".
 //
-// File click is info-only in M1 (no reader until M4): it shows the file
-// info (name + size) as a toast. No fake open.
+// File click (M4): PDF opens in the in-app pdf.js reader, Office
+// documents in the four-level viewer; other files show their info as
+// a toast. No fake open.
 import { Catalog, type FsItem } from "../mygo";
-import { catalogUrl, navigate } from "../router";
+import { catalogUrl, navigate, officeUrl, pdfUrl } from "../router";
+import { isOfficeDocument } from "./office-viewer";
 import { createFileRow, formatSize, formatDate } from "../components/file-row";
 import { showToast } from "../components/toast";
 import { listFavorites, recordRecentOpen, toggleFavorite } from "../services/library";
@@ -27,6 +29,11 @@ function childPath(parent: string, name: string): string {
 
 function segments(path: string): string[] {
   return path.split("/").filter(Boolean);
+}
+
+function extOf(name: string): string {
+  const i = name.lastIndexOf(".");
+  return i > 0 ? name.slice(i + 1).toLowerCase() : "";
 }
 
 function loadRootDirs(): Promise<FsItem[]> {
@@ -228,19 +235,26 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
             if (it.isDir) {
               navigate(catalogUrl(childPath(path, it.name)));
             } else {
-              // M3: opening a file records it as recently opened
-              // (fire-and-forget; a failed write must not block the
-              // toast). The reader itself is still M4.
-              void recordRecentOpen(
-                remotePath,
-                it.name,
-                subject,
-                it.size,
-                it.name.includes(".") ? (it.name.split(".").pop() ?? "").toLowerCase() : "",
-              ).catch(() => undefined);
-              showToast(
-                `${it.name} · ${formatSize(it.size)}${it.modified ? ` · ${formatDate(it.modified)}` : ""}（阅读器 M4）`,
-              );
+              // M4: PDF opens in the in-app pdf.js reader, Office
+              // documents in the four-level viewer; both pages
+              // record the recent open themselves on a successful
+              // open. Other files stay info-only.
+              if (extOf(it.name) === "pdf") {
+                navigate(pdfUrl(remotePath));
+              } else if (isOfficeDocument(it.name)) {
+                navigate(officeUrl(remotePath));
+              } else {
+                void recordRecentOpen(
+                  remotePath,
+                  it.name,
+                  subject,
+                  it.size,
+                  it.name.includes(".") ? (it.name.split(".").pop() ?? "").toLowerCase() : "",
+                ).catch(() => undefined);
+                showToast(
+                  `${it.name} · ${formatSize(it.size)}${it.modified ? ` · ${formatDate(it.modified)}` : ""}（暂不支持打开此格式）`,
+                );
+              }
             }
           },
         },

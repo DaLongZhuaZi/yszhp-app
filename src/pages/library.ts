@@ -5,18 +5,21 @@
 // Rows reuse the trackRow pattern (createFileRow). A row with
 // remoteHasUpdate shows a "有更新" badge in the status column — the
 // remote file changed, the old local copy is kept, nothing is deleted
-// automatically (plan §5). Clicking a downloaded PDF opens it with the
-// system reader (M3 minimal open, see services/library.ts `openFile`);
-// a successful open is recorded as a recent item. There is no page
-// info from the system reader, so no reading progress is invented —
-// the "读到第 X/Y 页" line only ever comes from listRecent, i.e. from
-// progress a reader actually reported.
+// automatically (plan §5). Clicking a downloaded PDF opens it in the
+// in-app pdf.js reader (M4, #/pdf); clicking a downloaded Office
+// document opens the four-level viewer (M4, #/office). Both pages
+// record the recent open themselves on a successful open. There is
+// no page info from the system reader, so no reading progress is
+// invented — the "读到第 X/Y 页" line only ever comes from listRecent,
+// i.e. from progress a reader actually reported.
 //
 // Empty / error states use the centered-state + Retry mode from the
 // downloads page. Subject chips reuse the catalog's source: the root
 // directory listing (Catalog.listDirectory("/", 1, 0), dirs only).
 import { Catalog } from "../mygo";
 import { Search } from "../mygo";
+import { navigate, officeUrl, pdfUrl } from "../router";
+import { isOfficeDocument } from "./office-viewer";
 import { createFileRow, formatDate, formatSize } from "../components/file-row";
 import { createSearchBox } from "../components/search-box";
 import { showToast } from "../components/toast";
@@ -26,8 +29,6 @@ import {
   listFavorites,
   listOffline,
   listRecent,
-  openFile,
-  recordRecentOpen,
   toggleFavorite,
   type CachedFile,
   type RecentItem,
@@ -206,21 +207,20 @@ export function renderLibraryPage(container: HTMLElement): () => void {
   };
 
   const openDownloaded = (f: { remotePath: string; localPath: string; name: string; size: number }) => {
-    if (!isPdf(f.name)) {
-      showToast("暂只支持打开 PDF（其他格式见 M5 分享/导出）");
+    // M4: PDF opens in the in-app pdf.js reader, Office documents in
+    // the four-level viewer. Both pages record the recent open
+    // themselves on a successful open, so nothing is recorded here.
+    // (localPath/size arrive from the caller but the pages resolve
+    // the file through Reader.Prepare / Office.Resolve instead.)
+    if (isPdf(f.name)) {
+      navigate(pdfUrl(f.remotePath));
       return;
     }
-    void openFile(f.localPath)
-      .then(() => {
-        if (!alive) return;
-        // Only a successful open is recorded as recent.
-        void recordRecentOpen(f.remotePath, f.name, subjectOf(f.remotePath), f.size, "pdf").catch(() => undefined);
-        void loadRecent();
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        showToast(err instanceof Error ? err.message : "打开失败：没有可用的 PDF 阅读器");
-      });
+    if (isOfficeDocument(f.name)) {
+      navigate(officeUrl(f.remotePath));
+      return;
+    }
+    showToast("暂不支持打开此格式");
   };
 
   const renderRows = (files: CachedFile[]) => {

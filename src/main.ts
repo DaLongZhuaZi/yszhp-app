@@ -10,6 +10,8 @@ import { renderSearchPage } from "./pages/search";
 import { renderDownloadsPage } from "./pages/downloads";
 import { renderLibraryPage } from "./pages/library";
 import { renderLoginPage } from "./pages/login";
+import { renderPdfReaderPage } from "./pages/pdf-reader";
+import { renderOfficeViewerPage } from "./pages/office-viewer";
 import { ensureLoggedIn } from "./components/login-dialog";
 
 const page = document.querySelector<HTMLElement>("#page")!;
@@ -52,7 +54,8 @@ function renderPlaceholder(name: keyof typeof PLACEHOLDER): void {
 }
 
 function setActiveTab(route: Route): void {
-  // Login has no tab: nothing is marked active.
+  // Login, PDF reader and Office viewer have no tab: nothing is
+  // marked active.
   const active =
     route.name === "catalog"
       ? "catalog"
@@ -62,7 +65,9 @@ function setActiveTab(route: Route): void {
           ? "downloads"
           : route.name === "library"
             ? "library"
-            : route.name === "login"
+            : route.name === "login" ||
+                route.name === "pdf" ||
+                route.name === "office"
               ? ""
               : route.page;
   for (const tab of tabButtons) {
@@ -84,6 +89,10 @@ function render(route: Route): void {
     cleanup = renderLibraryPage(page);
   } else if (route.name === "login") {
     cleanup = renderLoginPage(page);
+  } else if (route.name === "pdf") {
+    cleanup = renderPdfReaderPage(page, route.remote);
+  } else if (route.name === "office") {
+    cleanup = renderOfficeViewerPage(page, route.remote);
   } else {
     renderPlaceholder(route.page);
   }
