@@ -18,6 +18,34 @@
       <p><button id="smoke" type="button">Download smoke test</button></p>
       <p id="smoke-result" class="card">not run yet</p>
       <p class="muted"><span id="info"></span> · <span id="clock">--:--:--</span></p>
+      <hr />
+      <section id="m05">
+        <h2>M0.5 plugin smoke checks</h2>
+        <p><button id="run-all" type="button">Run all 7</button></p>
+        <p id="m05-summary" class="card">not run yet</p>
+        <h3>1. Fetch — stream download + progress (X-App-Key)</h3>
+        <p><button id="run-fetch" type="button">Run</button></p>
+        <p id="fetch-result" class="card">not run yet</p>
+        <h3>2. SQLite — FTS5 trigram + LIKE fallback</h3>
+        <p><button id="run-sqlite" type="button">Run</button></p>
+        <p id="sqlite-result" class="card">not run yet</p>
+        <h3>3. Preferences — read/write</h3>
+        <p><button id="run-preferences" type="button">Run</button></p>
+        <p id="prefs-result" class="card">not run yet</p>
+        <h3>4. pdf.js — FileServer + Range page loading</h3>
+        <p><button id="run-pdfjs" type="button">Run</button></p>
+        <p id="pdf-result" class="card">not run yet</p>
+        <p><canvas id="pdf-canvas"></canvas></p>
+        <h3>5. Background — WorkManager register + trigger</h3>
+        <p><button id="run-background" type="button">Run</button></p>
+        <p id="bg-result" class="card">not run yet</p>
+        <h3>6. Watch — directory events</h3>
+        <p><button id="run-watch" type="button">Run</button></p>
+        <p id="watch-result" class="card">not run yet</p>
+        <h3>7. Updater — mock feed check (0.2.0 offered, nothing installed)</h3>
+        <p><button id="run-updater" type="button">Run</button></p>
+        <p id="updater-result" class="card">not run yet</p>
+      </section>
     </main>
     <script type="module" src="./src/main.ts"></script>
   </body>
