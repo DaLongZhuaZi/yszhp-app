@@ -14,6 +14,7 @@ import { Catalog, type FsItem } from "../mygo";
 import { catalogUrl, navigate } from "../router";
 import { createFileRow, formatSize, formatDate } from "../components/file-row";
 import { showToast } from "../components/toast";
+import { listFavorites, recordRecentOpen, toggleFavorite } from "../services/library";
 
 // Session cache: path -> rows shown last time.
 const cache = new Map<string, FsItem[]>();
@@ -180,6 +181,20 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   layout.appendChild(main);
   container.appendChild(layout);
 
+  // Favorite set for this page instance: one listFavorites call, not
+  // one isFavorite per row. Stars paint once it resolves; a failed load
+  // just leaves every star empty (☆) instead of breaking the list.
+  const favorites = new Set<string>();
+  void listFavorites()
+    .then((favs) => {
+      if (!alive) return;
+      for (const f of favs) favorites.add(f.remotePath);
+      for (const b of list.querySelectorAll<HTMLButtonElement>("[data-fav-for]")) {
+        b.textContent = favorites.has(b.dataset.favFor ?? "") ? "★" : "☆";
+      }
+    })
+    .catch(() => undefined);
+
   const renderRows = (items: FsItem[]) => {
     list.innerHTML = "";
     if (items.length === 0) {
@@ -193,32 +208,71 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
       return;
     }
     items.forEach((it, i) => {
-      list.appendChild(
-        createFileRow(
-          {
-            name: it.name,
-            size: it.size,
-            isDir: it.isDir,
-            modified: it.modified,
-            subtitle: it.isDir
-              ? "文件夹"
-              : [formatSize(it.size), formatDate(it.modified)].filter(Boolean).join(" · "),
+      const remotePath = childPath(path, it.name);
+      // Subject is the top-level directory; at root a directory is its
+      // own subject, a root file has none.
+      const subject = segments(path)[0] ?? (it.isDir ? it.name : "");
+      const row = createFileRow(
+        {
+          name: it.name,
+          size: it.size,
+          isDir: it.isDir,
+          modified: it.modified,
+          subtitle: it.isDir
+            ? "文件夹"
+            : [formatSize(it.size), formatDate(it.modified)].filter(Boolean).join(" · "),
+        },
+        {
+          index: i,
+          onClick: () => {
+            if (it.isDir) {
+              navigate(catalogUrl(childPath(path, it.name)));
+            } else {
+              // M3: opening a file records it as recently opened
+              // (fire-and-forget; a failed write must not block the
+              // toast). The reader itself is still M4.
+              void recordRecentOpen(
+                remotePath,
+                it.name,
+                subject,
+                it.size,
+                it.name.includes(".") ? (it.name.split(".").pop() ?? "").toLowerCase() : "",
+              ).catch(() => undefined);
+              showToast(
+                `${it.name} · ${formatSize(it.size)}${it.modified ? ` · ${formatDate(it.modified)}` : ""}（阅读器 M4）`,
+              );
+            }
           },
-          {
-            index: i,
-            onClick: () => {
-              if (it.isDir) {
-                navigate(catalogUrl(childPath(path, it.name)));
-              } else {
-                // M1: no reader yet (M4). Show file info only.
-                showToast(
-                  `${it.name} · ${formatSize(it.size)}${it.modified ? ` · ${formatDate(it.modified)}` : ""}（阅读器 M4）`,
-                );
-              }
-            },
-          },
-        ),
+        },
       );
+      // ★ button appended after the status column (file-row.ts is out
+      // of this worker's scope, so the button is attached here, not in
+      // the shared component). stopPropagation keeps it from opening
+      // the file / directory underneath.
+      const star = document.createElement("button");
+      star.type = "button";
+      star.className = "link-btn";
+      star.style.cssText = "font-size:16px;padding:0 4px;";
+      star.dataset.favFor = remotePath;
+      star.textContent = favorites.has(remotePath) ? "★" : "☆";
+      star.setAttribute("aria-label", favorites.has(remotePath) ? "取消收藏" : "收藏");
+      star.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void toggleFavorite(remotePath, it.name, it.isDir, subject, it.size)
+          .then((nowFav) => {
+            if (!alive) return;
+            if (nowFav) favorites.add(remotePath);
+            else favorites.delete(remotePath);
+            star.textContent = nowFav ? "★" : "☆";
+            star.setAttribute("aria-label", nowFav ? "取消收藏" : "收藏");
+          })
+          .catch((err: unknown) => {
+            if (!alive) return;
+            showToast(err instanceof Error ? err.message : "收藏失败");
+          });
+      });
+      row.appendChild(star);
+      list.appendChild(row);
     });
   };
 

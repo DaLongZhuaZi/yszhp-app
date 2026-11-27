@@ -5,16 +5,18 @@
 //   #/search?q=...      search results
 //   #/downloads         download list (M2; real page, renderDownloadsPage)
 //   #/login             login-unavailable notice (M2; no tab, renderLoginPage)
-//   #/library | #/settings  placeholder pages (M3/M5)
+//   #/library           offline library (M3; real page, renderLibraryPage)
+//   #/settings          placeholder page (M5)
 
 export type Route =
   | { name: "catalog"; path: string }
   | { name: "search"; q: string }
   | { name: "downloads"; page: "downloads" }
+  | { name: "library" }
   | { name: "login" }
-  | { name: "placeholder"; page: "library" | "settings" };
+  | { name: "placeholder"; page: "settings" };
 
-const PLACEHOLDERS = ["library", "settings"] as const;
+const PLACEHOLDERS = ["settings"] as const;
 
 export function parseHash(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
@@ -26,13 +28,16 @@ export function parseHash(hash: string): Route {
   if (pathPart === "/downloads") {
     return { name: "downloads", page: "downloads" };
   }
+  if (pathPart === "/library") {
+    return { name: "library" };
+  }
   if (pathPart === "/login") {
     return { name: "login" };
   }
   if ((PLACEHOLDERS as readonly string[]).includes(pathPart.slice(1))) {
     return {
       name: "placeholder",
-      page: pathPart.slice(1) as "library" | "settings",
+      page: pathPart.slice(1) as "settings",
     };
   }
   // Default: catalog. Bare `#/` and `#/catalog` both mean root.

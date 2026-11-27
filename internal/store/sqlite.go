@@ -11,10 +11,11 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 )
 
-// Schema: plan §4 DDL, M1 subset — fs_nodes (all columns), sync_meta,
-// fs_nodes_fts (trigram) and the two fs_nodes indexes. M3 tables
-// (cached_files, download_tasks, favorites, recent_items,
-// reading_progress) are not created here.
+// Schema: plan §4 DDL. M1 subset — fs_nodes (all columns), sync_meta,
+// fs_nodes_fts (trigram) and the two fs_nodes indexes — plus the M3
+// tables (cached_files, favorites, recent_items, reading_progress) and
+// the cached_files LRU index, created here. download_tasks is NOT created
+// here: M2's internal/mirror/taskstore.go owns it.
 const (
 	schemaFSNodes = `CREATE TABLE IF NOT EXISTS fs_nodes (
   path TEXT NOT NULL PRIMARY KEY, parent_path TEXT NOT NULL, name TEXT NOT NULL,
@@ -27,11 +28,35 @@ const (
 	schemaSyncMeta = `CREATE TABLE IF NOT EXISTS sync_meta (
   key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`
 
+	schemaCachedFiles = `CREATE TABLE IF NOT EXISTS cached_files (
+  remote_path TEXT NOT NULL PRIMARY KEY, local_path TEXT NOT NULL,
+  tier TEXT NOT NULL, -- 'preview' | 'offline'
+  subject TEXT NOT NULL DEFAULT '', size_bytes INTEGER NOT NULL DEFAULT 0,
+  fingerprint TEXT NOT NULL DEFAULT '', last_accessed_at INTEGER NOT NULL,
+  remote_has_update INTEGER NOT NULL DEFAULT 0)`
+
+	schemaFavorites = `CREATE TABLE IF NOT EXISTS favorites (
+  remote_path TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL,
+  is_dir INTEGER NOT NULL DEFAULT 0, subject TEXT NOT NULL DEFAULT '',
+  size INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`
+
+	schemaRecentItems = `CREATE TABLE IF NOT EXISTS recent_items (
+  remote_path TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0,
+  ext TEXT NOT NULL DEFAULT '', last_opened_at INTEGER NOT NULL,
+  last_page INTEGER NOT NULL DEFAULT 1, total_pages INTEGER NOT NULL DEFAULT 0)`
+
+	schemaReadingProgress = `CREATE TABLE IF NOT EXISTS reading_progress (
+  remote_path TEXT NOT NULL PRIMARY KEY,
+  last_page INTEGER NOT NULL DEFAULT 1, total_pages INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL)`
+
 	schemaFTS = `CREATE VIRTUAL TABLE IF NOT EXISTS fs_nodes_fts USING fts5(
   path UNINDEXED, name, subject, pinyin_full, pinyin_abbr, tokenize='trigram')`
 
-	schemaIdxParent  = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_parent ON fs_nodes(parent_path)`
-	schemaIdxSubject = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_subject ON fs_nodes(subject)`
+	schemaIdxParent             = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_parent ON fs_nodes(parent_path)`
+	schemaIdxSubject            = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_subject ON fs_nodes(subject)`
+	schemaIdxCachedFilesTierLRU = `CREATE INDEX IF NOT EXISTS idx_cached_files_tier_lru ON cached_files(tier, last_accessed_at)`
 )
 
 const fsNodeColumns = `path, parent_path, name, size, modified, is_dir, subject, ext, fingerprint, hash_info, companion_pdf_path, pinyin_full, pinyin_abbr, cached_at`
@@ -98,7 +123,7 @@ func (s *SQLiteStore) Path() string { return s.path }
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 func (s *SQLiteStore) createSchema(ctx context.Context) error {
-	for _, ddl := range []string{schemaFSNodes, schemaSyncMeta, schemaFTS, schemaIdxParent, schemaIdxSubject} {
+	for _, ddl := range []string{schemaFSNodes, schemaSyncMeta, schemaCachedFiles, schemaFavorites, schemaRecentItems, schemaReadingProgress, schemaFTS, schemaIdxParent, schemaIdxSubject, schemaIdxCachedFilesTierLRU} {
 		if _, err := s.db.Execute(ctx, ddl); err != nil {
 			return fmt.Errorf("store: schema: %w", err)
 		}

@@ -10,6 +10,7 @@ import (
 	"yszhp-mygo-spike/internal/catalog"
 	"yszhp-mygo-spike/internal/config"
 	"yszhp-mygo-spike/internal/index"
+	"yszhp-mygo-spike/internal/library"
 	"yszhp-mygo-spike/internal/mirror"
 	"yszhp-mygo-spike/internal/search"
 	"yszhp-mygo-spike/internal/securestore"
@@ -73,6 +74,48 @@ func main() {
 		}
 		mygo.BindAs("Mirror", mirrorSvc)
 	}
+	// M3 library: offline registry (cached_files), favorites, recent
+	// items, reading progress. Needs the SQLite store; without it the
+	// app still boots with the library unavailable (same
+	// degrade-gracefully pattern as the mirror above).
+	var libSvc *library.Service
+	vaultDir := ""
+	if p, ok := st.(store.DBProvider); ok {
+		libSvc, err = library.NewService(p.DB())
+		if err != nil {
+			log.Printf("library: cannot create service (%v); offline library unavailable", err)
+			libSvc = nil
+		} else {
+			mygo.BindAs("Library", libSvc)
+			// Download completion registers the finished file in the
+			// offline library. Fingerprint is passed empty so
+			// RegisterDownload computes it from the local file's
+			// stat (size|mtime) — the same basis RefreshFromDisk
+			// uses. Never pass the download ETag: it is a different
+			// format from ComputeFingerprint(size|modified|hashInfo).
+			if mirrorSvc != nil {
+				mirrorSvc.OnCompleted = func(t *mirror.DownloadTask) {
+					if err := libSvc.RegisterDownload(t.RemotePath, t.LocalPath, t.Subject, t.DownloadedBytes, ""); err != nil {
+						log.Printf("library: register download %s failed (%v)", t.RemotePath, err)
+					}
+				}
+			}
+			// Watch the vault directory (Mirror's download dir) for
+			// external changes; the watcher refreshes the registry
+			// on change and never deletes files. RegisterBackgroundHandlers
+			// wires the periodic library-sync task (index refresh +
+			// fingerprint comparison, no downloads).
+			if vaultDir, err = mirror.DefaultDownloadDir(); err != nil {
+				log.Printf("library: cannot resolve vault dir (%v); watch disabled", err)
+				vaultDir = ""
+			} else {
+				mygo.Use(library.WatchPlugin(vaultDir))
+			}
+			library.RegisterBackgroundHandlers(libSvc, indexSvc.Refresh)
+		}
+	} else {
+		log.Print("library: store has no SQLite database; offline library unavailable")
+	}
 	mygo.BindAs("Auth", auth.NewAPI(authSvc))
 	mygo.BindAs("Catalog", catalogSvc)
 	mygo.BindAs("Search", searchSvc)
@@ -85,6 +128,16 @@ func main() {
 	mygo.BindAs("System", system.PreferencesStore{})
 
 	mygo.App.WhenReady(func() {
+		// M3: the vault watcher and the background sync schedule need
+		// the app loop running; start them off the main goroutine.
+		if libSvc != nil && vaultDir != "" {
+			go library.WatchVault(context.Background(), vaultDir, libSvc)
+			go func() {
+				if err := library.ScheduleLibrarySync(context.Background()); err != nil {
+					log.Printf("library: schedule sync failed (%v)", err)
+				}
+			}()
+		}
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:           "云上杂货铺",
 			Width:           960,

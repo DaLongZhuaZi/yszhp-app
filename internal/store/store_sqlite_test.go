@@ -150,6 +150,51 @@ func TestSQLiteStoreFTSSync(t *testing.T) {
 	}
 }
 
+// TestSQLiteStoreM3TablesExist verifies the M3 DDL (plan §4): a freshly
+// opened DB has cached_files / favorites / recent_items /
+// reading_progress plus idx_cached_files_tier_lru, and reopening the same
+// file is idempotent (createSchema runs on every open, IF NOT EXISTS).
+func TestSQLiteStoreM3TablesExist(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db", "yszhp.sqlite")
+	check := func(s *SQLiteStore) {
+		t.Helper()
+		for _, table := range []string{"cached_files", "favorites", "recent_items", "reading_progress"} {
+			rows, err := s.DB().Query(ctx,
+				`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c, _ := rows.Values[0][0].(int64); c != 1 {
+				t.Fatalf("table %s present = %d, want 1", table, c)
+			}
+		}
+		rows, err := s.DB().Query(ctx,
+			`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_cached_files_tier_lru'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := rows.Values[0][0].(int64); c != 1 {
+			t.Fatalf("idx_cached_files_tier_lru present = %d, want 1", c)
+		}
+	}
+	s, err := OpenSQLiteStore(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(s)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Reopen: same tables, no error, no duplicates.
+	s2, err := OpenSQLiteStore(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	check(s2)
+}
+
 // TestSQLiteStoreUpsertWithoutFtsLeavesIndexStale documents the split
 // between UpsertNodes (fs_nodes only) and UpsertNodesWithFts.
 func TestSQLiteStoreUpsertWithoutFtsLeavesIndexStale(t *testing.T) {

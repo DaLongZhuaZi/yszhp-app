@@ -14,6 +14,18 @@ export interface AuthState {
   error?: string;
 }
 
+/** CachedFile is one row of cached_files. */
+export interface CachedFile {
+  remotePath: string;
+  localPath: string;
+  tier: string;
+  subject: string;
+  sizeBytes: number;
+  fingerprint: string;
+  lastAccessedAt: number;
+  remoteHasUpdate: boolean;
+}
+
 /**
  * DownloadProgress is the download-progress event payload (design prep
  * §3). Seq is monotonically increasing per task within a process run.
@@ -49,6 +61,16 @@ export interface DownloadTask {
   updatedAt: number;
 }
 
+/** Favorite is one row of favorites. */
+export interface Favorite {
+  remotePath: string;
+  name: string;
+  isDir: boolean;
+  subject: string;
+  size: number;
+  createdAt: number;
+}
+
 /**
  * FsItem is one directory entry. It keeps the M1 shape (the fields
  * the frontend renders); remote-only fields (Sign/Thumb/RawURL) are
@@ -76,6 +98,26 @@ export interface ListResult {
   header: string;
 }
 
+/** ReadingProgress is one row of reading_progress. */
+export interface ReadingProgress {
+  remotePath: string;
+  lastPage: number;
+  totalPages: number;
+  updatedAt: number;
+}
+
+/** RecentItem is one row of recent_items. */
+export interface RecentItem {
+  remotePath: string;
+  name: string;
+  subject: string;
+  ext: string;
+  size: number;
+  lastOpenedAt: number;
+  lastPage: number;
+  totalPages: number;
+}
+
 /**
  * SearchResultItem is one local search hit. Via records which route
  * produced it ("fts" | "like" | "mixed"); Source is always "local"
@@ -89,6 +131,23 @@ export interface SearchResultItem {
   size: number;
   via: string;
   source: string;
+}
+
+/**
+ * StorageInfo is the L1/L2/L3 storage summary for the settings page:
+ * offline (L3, never auto-evicted) and preview (L2, LRU) totals.
+ */
+export interface StorageInfo {
+  offlineBytes: number;
+  previewBytes: number;
+  offlineCount: number;
+  previewCount: number;
+  limitBytes: number;
+  /**
+   * FreeBytes is the free space on the vault volume, or -1 when it
+   * cannot be determined (e.g. Windows, where Statfs is unavailable).
+   */
+  freeBytes: number;
 }
 
 /** UserInfo mirrors OpenList /api/me (openlist_client.dart OpenListUserInfo). */
@@ -153,6 +212,100 @@ export const Mirror = {
    * queued and completed tasks are a no-op; canceled tasks cannot resume.
    */
   resume: bind<[string], void>("Mirror.Resume", (taskID: string) => [taskID]),
+} as const;
+
+/** Service is the Library binding. */
+export const Library = {
+  /**
+   * EnforceLimit evicts preview-tier (L2) rows, oldest access first,
+   * deleting the disk file and the row, until preview bytes are within the
+   * limit. Offline-tier (L3) rows are never evicted (plan §5 L3). It
+   * returns the bytes freed. M3 produces no preview-tier files, so this
+   * path is exercised by tests only until M4/M5 create previews.
+   */
+  enforceLimit: bind<[], number>("Library.EnforceLimit", () => []),
+  /**
+   * GetReadingProgress returns the stored progress, or ErrProgressNotFound
+   * when the path has never been read.
+   */
+  getReadingProgress: bind<[string], ReadingProgress>("Library.GetReadingProgress", (remotePath: string) => [remotePath]),
+  /**
+   * GetStorageInfo returns offline/preview byte totals and row counts, the
+   * preview limit, and the vault volume's free space (-1 if unknown).
+   */
+  getStorageInfo: bind<[], StorageInfo>("Library.GetStorageInfo", () => []),
+  /** IsFavorite mirrors Flutter watchIsFavorite (single-row existence). */
+  isFavorite: bind<[string], boolean>("Library.IsFavorite", (remotePath: string) => [remotePath]),
+  /**
+   * ListFavorites returns favorites, most recently added first (Flutter
+   * watchFavorites: created_at DESC).
+   */
+  listFavorites: bind<[], Favorite[]>("Library.ListFavorites", () => []),
+  /**
+   * ListOffline returns tier='offline' rows, newest access first. An empty
+   * subject returns all subjects.
+   */
+  listOffline: bind<[string], CachedFile[]>("Library.ListOffline", (subject: string) => [subject]),
+  /**
+   * ListRecent returns recent items, most recently opened first.
+   * limit <= 0 defaults to DefaultRecentLimit (100, Flutter
+   * watchRecentItems default).
+   */
+  listRecent: bind<[number], RecentItem[]>("Library.ListRecent", (limit: number) => [limit]),
+  /**
+   * MarkUpdatedOfflineFiles compares fingerprints inside this DB: for each
+   * tier='offline' cached_files row whose path exists in fs_nodes with a
+   * non-empty fingerprint different from the stored (also non-empty) one,
+   * set remote_has_update=1. It never deletes files or rows, downloads
+   * nothing, and returns the number of rows newly flagged (rows already
+   * flagged are not counted again).
+   */
+  markUpdatedOfflineFiles: bind<[], number>("Library.MarkUpdatedOfflineFiles", () => []),
+  /**
+   * OpenFile opens an already-downloaded file with the system share sheet
+   * (plan §5: mygo.Share), e.g. to hand a PDF to the system reader. The
+   * file must exist; a missing file or a Share failure is returned as an
+   * error, never swallowed. It does not download anything and does not
+   * touch the registry.
+   */
+  openFile: bind<[string], void>("Library.OpenFile", (localPath: string) => [localPath]),
+  /**
+   * RecordRecentOpen mirrors Flutter recordRecentOpen: upserts a recent_items
+   * row with last_opened_at=now, carrying lastPage/totalPages from the
+   * existing reading_progress row (1/0 when none). Rows beyond
+   * DefaultRecentLimit are pruned, oldest first.
+   */
+  recordRecentOpen: bind<[string, string, string, number, string], void>("Library.RecordRecentOpen", (remotePath: string, name: string, subject: string, size: number, ext: string) => [remotePath, name, subject, size, ext]),
+  /**
+   * RefreshFromDisk walks the vault directory and reconciles cached_files
+   * rows against the files on disk: a row whose file changed (size/mtime,
+   * hence fingerprint) gets size/fingerprint/last_accessed updated. Rows
+   * whose file is gone from disk are kept (never deleted) and do not count
+   * as changed. Files on disk with no row are ignored. It returns the
+   * number of rows updated.
+   */
+  refreshFromDisk: bind<[], number>("Library.RefreshFromDisk", () => []),
+  /**
+   * RegisterDownload upserts a cached_files row for a completed download
+   * (tier fixed 'offline'). An empty fingerprint is computed from the
+   * local file's stat (size + mtime); when the file is not on disk the
+   * fingerprint stays empty and sizeBytes is stored as given. Re-registering
+   * clears remote_has_update: a fresh copy has no known remote update.
+   * When the vault volume has less than minFreeBytes free, ErrStorageFull
+   * is returned and nothing is written.
+   */
+  registerDownload: bind<[string, string, string, number, string], void>("Library.RegisterDownload", (remotePath: string, localPath: string, subject: string, sizeBytes: number, fingerprint: string) => [remotePath, localPath, subject, sizeBytes, fingerprint]),
+  /**
+   * SaveReadingProgress mirrors Flutter saveReadingProgress: in one
+   * transaction, upsert reading_progress and sync lastPage/totalPages into
+   * the matching recent_items row (if any).
+   */
+  saveReadingProgress: bind<[string, number, number], void>("Library.SaveReadingProgress", (remotePath: string, lastPage: number, totalPages: number) => [remotePath, lastPage, totalPages]),
+  /**
+   * ToggleFavorite mirrors Flutter toggleFavorite: deletes the row when
+   * present (returns false), inserts it otherwise (returns true).
+   */
+  toggleFavorite: bind<[string, string, boolean, string, number], boolean>("Library.ToggleFavorite", (remotePath: string, name: string, isDir: boolean, subject: string, size: number) => [remotePath, name, isDir, subject, size]),
 } as const;
 
 /**

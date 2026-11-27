@@ -185,8 +185,8 @@ func TestSearchLocalFiltersAndEmpty(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatalf("limit=2 = %v, %v; want 2 rows", pathsOf(items), err)
 	}
-	// onlyOffline with no cached_files table (M3): nothing can be
-	// offline, so the answer is empty, not an error.
+	// onlyOffline with an empty cached_files table (M3 created it):
+	// nothing can be offline, so the answer is empty, not an error.
 	items, err = svc.SearchLocal(ctx, "高等数学", "", true, 0)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("onlyOffline without cached_files = %v, %v; want 0 rows", pathsOf(items), err)
@@ -198,11 +198,12 @@ func TestSearchLocalOnlyOfflineWithTable(t *testing.T) {
 	seedNodes(t, st)
 	ctx := t.Context()
 	db := st.DB()
-	if _, err := db.Execute(ctx, `CREATE TABLE cached_files (remote_path TEXT NOT NULL PRIMARY KEY, tier TEXT NOT NULL)`); err != nil {
-		t.Fatalf("create cached_files: %v", err)
-	}
-	if _, err := db.Execute(ctx, `INSERT INTO cached_files(remote_path, tier) VALUES(?, 'offline'), (?, 'preview')`,
-		"/数学类/高等数学.pdf", "/数学类/线性代数.pdf"); err != nil {
+	// cached_files now exists with the full M3 schema (created by
+	// store.createSchema on open); seed two rows in it directly.
+	// local_path / last_accessed_at are NOT NULL without defaults, so
+	// they must be supplied.
+	if _, err := db.Execute(ctx, `INSERT INTO cached_files(remote_path, local_path, tier, last_accessed_at) VALUES(?, ?, 'offline', ?), (?, ?, 'preview', ?)`,
+		"/数学类/高等数学.pdf", "/tmp/高等数学.pdf", 1, "/数学类/线性代数.pdf", "/tmp/线性代数.pdf", 1); err != nil {
 		t.Fatalf("insert cached_files: %v", err)
 	}
 	svc := NewService(st, nil)
