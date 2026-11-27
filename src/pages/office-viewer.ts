@@ -1,0 +1,480 @@
+// Office viewer page: the M4 four-level chain (plan §5, Flutter
+// office_viewer_page.dart), in the same order as Flutter:
+//
+//   L1 companion PDF -> pdf.js reader route (#/pdf?remote=...)
+//   L2 online kkFileView -> UNAVAILABLE, with the reason shown
+//   L3 download original -> open with a local office app
+//   L4 send the file to another app
+//
+// L2 is unavailable by design, not by omission (see the package doc in
+// internal/office/office.go): kkFileView's server fetches the file URL
+// itself and cannot send the app's mirror auth (X-App-Key / main-site
+// Referer), so mirror /dl/ answers 403; the source signed link died
+// with the source station. The page therefore shows an explicit
+// unavailable card — never a dead button, never a fake preview.
+// buildKkFileViewUrl below keeps the URL construction (same formula as
+// Go BuildKkFileViewURL) for the day a node-side preview grant makes a
+// fetchable URL exist again; it is not called today because there is
+// no URL to feed it.
+//
+// Office.Resolve comes from the generated binding (main.go binds the
+// Office service; `mygo generate` regenerates src/mygo.ts). The page
+// calls Office.resolve(remotePath) directly; a rejection (or the
+// 5s timeout below) degrades gracefully: companion state shows
+// "unknown", L1 is muted, L3/L4 still work from the existing Catalog
+// + Library bindings. Resolve returns {node, localPath,
+// companionLocalPath} — see internal/office.Resolution.
+//
+// DEPENDENCIES (wired by the M4 coordinator):
+//   - the #/pdf route (worker A pdf.js page): L1 navigates to
+//     #/pdf?remote=<companion path>; router.ts/main.ts wire it.
+//   - Mirror.Download is offline-tier only in M2 (internal/mirror:
+//     Tier is hardcoded "offline"); the L1/L3/L4 downloads below
+//     therefore land in the offline library, not the preview tier.
+//     A preview-tier download needs a Mirror change (M4/M5).
+//
+// SHARE SEMANTICS (mygo v0.10.0, verified in the module source):
+// Library.OpenFile is mygo.Share, i.e. the Android ACTION_SEND
+// chooser. It resolves once the chooser SHOWS — not when the file
+// actually opens — and Android's createChooser never throws for "no
+// app can handle this", so Go cannot distinguish "no office app
+// installed" from "open failed". L3 therefore uses one combined
+// message for both cases, and L3/L4 intentionally share the same
+// chooser call (mygo has no "open with default app" API on phones:
+// shell DefaultApp/PreviewItem return ErrUnsupported). The user picks
+// WPS / Microsoft Office / any target in the chooser.
+import { Catalog, Office, type FsItem } from "../mygo";
+import { catalogUrl, navigate } from "../router";
+import { formatSize } from "../components/file-row";
+import { showToast } from "../components/toast";
+import { downloadFile, getTask, onDownloadProgress } from "../services/download";
+import { listOffline, openFile, recordRecentOpen } from "../services/library";
+
+// Office extension set: same 14 extensions as Go office.IsOfficeDocument
+// (internal/office/office.go) and Flutter _officeExtensions
+// (app/lib/core/utils/format_utils.dart:14-27). TS cannot import Go, so
+// the set is copied here; keep the three in sync.
+const OFFICE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "doc", "docx", "ppt", "pptx",
+  "xls", "xlsx", "xlsm",
+  "wps", "dps", "et",
+  "odt", "odp", "ods",
+  "rtf",
+]);
+
+function extOf(name: string): string {
+  const i = name.lastIndexOf(".");
+  return i < 0 || i === name.length - 1 ? "" : name.slice(i + 1).toLowerCase();
+}
+
+export function isOfficeDocument(name: string): boolean {
+  return OFFICE_EXTENSIONS.has(extOf(name));
+}
+
+// buildKkFileViewUrl mirrors Go office.BuildKkFileViewURL exactly:
+// {base}/onlinePreview?url={base64(utf8(fileUrl)) then URL-encoded}.
+// Kept for the future enable condition (a node-side preview grant
+// producing a URL kkFileView's server may fetch); NOT called today —
+// L2 is unavailable and there is no fetchable file URL. base64 here is
+// standard with padding (btoa); encodeURIComponent and Dart's
+// Uri.encodeComponent agree on every base64-alphabet character.
+export function buildKkFileViewUrl(
+  fileUrl: string,
+  base = "https://kkfile.gyrs.xyz",
+): string {
+  const cleanBase = base.trim().replace(/\/+$/, "") || "https://kkfile.gyrs.xyz";
+  const bytes = new TextEncoder().encode(fileUrl);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return `${cleanBase}/onlinePreview?url=${encodeURIComponent(btoa(binary))}`;
+}
+
+const LARGE_FILE_BYTES = 50 * 1024 * 1024;
+
+// Flutter office_viewer_page.dart _openLocally, no-app dialog. The
+// kkFileView option in Flutter's text is deliberately NOT repeated
+// here: L2 is unavailable in the mygo build, so offering it would be
+// a dead option. One message covers both failure kinds because
+// mygo.Share cannot distinguish them (see the file header).
+const OPEN_FAILED_MESSAGE =
+  "未能打开文件：当前设备可能未安装支持该格式的本地办公软件（建议安装 WPS Office 或 Microsoft Office），也可以选择下方的「发送到其他应用」。";
+
+function parentOf(remotePath: string): string {
+  const i = remotePath.lastIndexOf("/");
+  return i <= 0 ? "/" : remotePath.slice(0, i);
+}
+
+function baseName(remotePath: string): string {
+  const i = remotePath.lastIndexOf("/");
+  return i >= 0 ? remotePath.slice(i + 1) : remotePath;
+}
+
+function subjectOf(remotePath: string): string {
+  const segs = remotePath.split("/").filter(Boolean);
+  return segs.length > 1 ? (segs[0] ?? "") : "";
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer = 0;
+  const timeout = new Promise<T>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error("Office.Resolve 超时")), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => window.clearTimeout(timer));
+}
+
+export function renderOfficeViewerPage(
+  container: HTMLElement,
+  remotePath: string,
+): () => void {
+  let alive = true;
+  let busy = false;
+  container.innerHTML = "";
+
+  const page = document.createElement("div");
+  page.className = "search-page";
+
+  const head = document.createElement("h2");
+  head.textContent = baseName(remotePath);
+  page.appendChild(head);
+
+  const sub = document.createElement("p");
+  sub.className = "muted";
+  sub.textContent = remotePath;
+  page.appendChild(sub);
+
+  const status = document.createElement("p");
+  status.className = "muted";
+  status.setAttribute("aria-live", "polite");
+  status.textContent = "正在加载…";
+  page.appendChild(status);
+
+  const barWrap = document.createElement("div");
+  barWrap.style.cssText = "display:none;height:6px;background:var(--hover);border-radius:3px;overflow:hidden;margin:8px 0;";
+  const bar = document.createElement("div");
+  bar.style.cssText = "height:100%;width:0%;background:var(--accent);transition:width 200ms;";
+  barWrap.appendChild(bar);
+  page.appendChild(barWrap);
+
+  const setProgress = (pct: number | null, text: string): void => {
+    if (!alive) return;
+    status.textContent = text;
+    if (pct === null) {
+      barWrap.style.display = "none";
+    } else {
+      barWrap.style.display = "";
+      bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    }
+  };
+
+  const sections = document.createElement("div");
+  page.appendChild(sections);
+  container.appendChild(page);
+
+  const makeSection = (title: string): HTMLElement => {
+    const box = document.createElement("div");
+    box.style.cssText = "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:12px 14px;margin:12px 0;";
+    const h = document.createElement("div");
+    h.style.cssText = "font-weight:600;margin-bottom:6px;";
+    h.textContent = title;
+    box.appendChild(h);
+    sections.appendChild(box);
+    return box;
+  };
+
+  const mutedLine = (box: HTMLElement, text: string): void => {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.style.margin = "4px 0";
+    p.textContent = text;
+    box.appendChild(p);
+  };
+
+  const actionButton = (box: HTMLElement, label: string, onClick: () => void): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = label;
+    b.addEventListener("click", onClick);
+    box.appendChild(b);
+    return b;
+  };
+
+  const setBusy = (v: boolean): void => {
+    busy = v;
+    for (const b of sections.querySelectorAll<HTMLButtonElement>("button")) {
+      b.disabled = v;
+    }
+  };
+
+  // Wait for a Mirror task to finish: 1s getTask poll (authoritative,
+  // same as the downloads page) + the progress event for the live bar.
+  // Resolves to the finished file's local path, or null when the task
+  // failed / was canceled / was paused / the page went away.
+  const waitForTask = (taskId: string): Promise<string | null> => {
+    return new Promise((resolve) => {
+      let lastSeq = -1;
+      const unsub = onDownloadProgress((p) => {
+        if (p.taskId !== taskId || p.seq <= lastSeq) return;
+        lastSeq = p.seq;
+        if (!alive) return;
+        const pct = p.expectedSize > 0 ? Math.round((p.downloadedBytes / p.expectedSize) * 100) : 0;
+        setProgress(pct, `正在下载… ${pct}%`);
+      });
+      const finish = (result: string | null): void => {
+        window.clearInterval(timer);
+        unsub();
+        resolve(result);
+      };
+      const check = (): void => {
+        void getTask(taskId)
+          .then((t) => {
+            if (!alive) {
+              finish(null);
+              return;
+            }
+            if (t.status === "completed") {
+              finish(t.localPath || null);
+            } else if (t.status === "failed" || t.status === "canceled") {
+              showToast(t.errorMessage || "下载未完成");
+              finish(null);
+            } else if (t.status === "paused") {
+              showToast("下载已暂停，请到下载页继续");
+              finish(null);
+            }
+          })
+          .catch(() => {
+            // Transient read failure: keep polling.
+          });
+      };
+      const timer = window.setInterval(() => {
+        if (alive) check();
+        else finish(null);
+      }, 1000);
+      check();
+    });
+  };
+
+  // Download targetPath unless it is already in the offline library.
+  // >50MB asks first, with Flutter's wording (office_viewer_page.dart:
+  // "文件「${name}」体积为 ${formatBytes(size)}，是否立即下载到本地？").
+  // NOTE: Mirror.Download is offline-tier only in M2, so this lands in
+  // the offline library even for a preview use (see file header).
+  const ensureDownloaded = async (
+    targetPath: string,
+    size: number,
+    name: string,
+    knownLocalPath?: string,
+  ): Promise<string | null> => {
+    if (knownLocalPath) return knownLocalPath;
+    try {
+      const off = await listOffline("");
+      const hit = off.find((f) => f.remotePath === targetPath);
+      if (hit) return hit.localPath;
+    } catch {
+      // Fall through to download; the enqueue below surfaces the error.
+    }
+    if (size > LARGE_FILE_BYTES) {
+      const ok = window.confirm(
+        `文件「${name}」体积为 ${formatSize(size)}，是否立即下载到本地？`,
+      );
+      if (!ok) return null;
+    }
+    let taskId: string;
+    try {
+      taskId = await downloadFile(targetPath);
+    } catch (err) {
+      if (alive) showToast(err instanceof Error ? err.message : "下载失败");
+      return null;
+    }
+    setProgress(0, "正在下载… 0%");
+    const local = await waitForTask(taskId);
+    if (local) setProgress(null, "下载完成");
+    return local;
+  };
+
+  const load = (): void => {
+    setProgress(null, "正在加载…");
+    sections.innerHTML = "";
+    const parent = parentOf(remotePath);
+    const name = baseName(remotePath);
+    void Catalog.listDirectory(parent, 1, 0)
+      .then(async (res) => {
+        if (!alive) return;
+        const item: FsItem | undefined = res.items.find((it) => it.name === name);
+        if (!item) {
+          renderError("文件不存在：本地索引里找不到该文件");
+          return;
+        }
+        if (item.isDir) {
+          renderError("这是一个目录，不是 Office 文档");
+          return;
+        }
+        if (!isOfficeDocument(item.name)) {
+          renderError("该文件不是 Office 文档，Office 页不适用");
+          return;
+        }
+        const byName = new Map(res.items.map((it) => [it.name, it]));
+
+        // Office.Resolve is the only source of companionPdfPath (the
+        // Catalog FsItem shape does not carry it). Until it is wired
+        // the call rejects and companion stays unknown — L1 renders
+        // muted, L3/L4 still work.
+        let companion: string | null | undefined;
+        let companionLocal = "";
+        let localKnown = "";
+        try {
+          const r = await withTimeout(Office.resolve(remotePath), 5000);
+          if (!alive) return;
+          companion = r.node.companionPdfPath ?? null;
+          companionLocal = r.companionLocalPath || "";
+          localKnown = r.localPath || "";
+        } catch {
+          companion = undefined;
+        }
+        if (!alive) return;
+
+        sub.textContent = `${formatSize(item.size)} · ${subjectOf(remotePath)} · ${remotePath}`;
+        renderSections(item, byName, companion, companionLocal, localKnown);
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        renderError(err instanceof Error ? err.message : "加载失败");
+      });
+  };
+
+  const renderError = (message: string): void => {
+    sections.innerHTML = "";
+    setProgress(null, message);
+    const el = document.createElement("div");
+    el.className = "centered-state";
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = message;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "btn";
+    back.textContent = "返回目录";
+    back.addEventListener("click", () => navigate(catalogUrl(parentOf(remotePath))));
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn";
+    retry.textContent = "重试";
+    retry.style.marginLeft = "8px";
+    retry.addEventListener("click", load);
+    el.append(p, back, retry);
+    sections.appendChild(el);
+  };
+
+  const renderSections = (
+    item: FsItem,
+    byName: Map<string, FsItem>,
+    companion: string | null | undefined,
+    companionLocal: string,
+    localKnown: string,
+  ): void => {
+    sections.innerHTML = "";
+    setProgress(null, localKnown ? "本地已有副本" : "");
+    const subject = subjectOf(remotePath);
+    const ext = extOf(item.name);
+    const recordOpen = (): void => {
+      void recordRecentOpen(remotePath, item.name, subject, item.size, ext).catch(() => undefined);
+    };
+
+    // ---- L1: companion PDF ----
+    const l1 = makeSection("① 伴生 PDF 预览");
+    if (companion) {
+      const compName = baseName(companion);
+      mutedLine(l1, `同目录有伴生 PDF：${compName}`);
+      const compSize = byName.get(compName)?.size ?? 0;
+      actionButton(l1, "用 PDF 预览打开", () => {
+        if (busy) return;
+        setBusy(true);
+        void ensureDownloaded(companion, compSize, compName, companionLocal || undefined)
+          .then((local) => {
+            if (!alive) return;
+            if (local) navigate(`#/pdf?remote=${encodeURIComponent(companion)}`);
+          })
+          .finally(() => {
+            if (alive) setBusy(false);
+          });
+      });
+      mutedLine(l1, "在 PDF 阅读器中打开伴生 PDF（不经过 Office 链）。");
+    } else if (companion === null) {
+      mutedLine(l1, "同目录没有同名伴生 PDF（无 <文件名>.pdf / <去后缀名>.pdf），此级不可用。");
+    } else {
+      mutedLine(l1, "伴生 PDF 信息暂不可用：Office 解析尚未接线，无法确认同目录是否有伴生 PDF。");
+    }
+
+    // ---- L2: kkFileView (unavailable by design) ----
+    const l2 = makeSection("② 在线 kkFileView 预览");
+    mutedLine(
+      l2,
+      "不可用。kkFileView 由其服务端直接拉取文件，带不了 App 的分站鉴权（X-App-Key / 主站 Referer），镜像 /dl/ 会返回 403；源站签名直链随源站停服已失效，没有可拉取的文件地址。未来需节点侧放行 kkFileView 服务端拉取的预览许可，届时再启用。",
+    );
+    // No button on purpose: a button that cannot work would be a fake
+    // affordance. buildKkFileViewUrl (exported above) is the future
+    // enable point, gated on a node-side preview grant.
+
+    // ---- L3: download + open locally ----
+    const l3 = makeSection("③ 下载原文件并用本地办公软件打开");
+    mutedLine(l3, "大于 50MB 下载前会先确认；打开后在系统列表里选择 WPS / Microsoft Office 等应用。");
+    actionButton(l3, "下载并用本地办公软件打开", () => {
+      if (busy) return;
+      setBusy(true);
+      void ensureDownloaded(remotePath, item.size, item.name, localKnown || undefined)
+        .then(async (local) => {
+          if (!alive || !local) return;
+          try {
+            await openFile(local);
+            if (!alive) return;
+            showToast("已唤起系统打开方式，请在列表中选择 WPS / Microsoft Office 等应用");
+            recordOpen();
+          } catch {
+            if (!alive) return;
+            setProgress(null, OPEN_FAILED_MESSAGE);
+            showToast(OPEN_FAILED_MESSAGE);
+          }
+        })
+        .finally(() => {
+          if (alive) setBusy(false);
+        });
+    });
+
+    // ---- L4: share the file ----
+    const l4 = makeSection("④ 发送文件到其他应用");
+    actionButton(l4, "发送文件到其他应用", () => {
+      if (busy) return;
+      setBusy(true);
+      void ensureDownloaded(remotePath, item.size, item.name, localKnown || undefined)
+        .then(async (local) => {
+          if (!alive || !local) return;
+          try {
+            await openFile(local);
+            if (!alive) return;
+            showToast("已唤起系统分享，请选择目标应用");
+          } catch (err) {
+            if (!alive) return;
+            showToast(err instanceof Error ? err.message : "分享失败");
+          }
+        })
+        .finally(() => {
+          if (alive) setBusy(false);
+        });
+    });
+    mutedLine(
+      l4,
+      "只发送文件本身，不提供可分享的下载链接：收到的链接在浏览器里打不开（缺少 App 鉴权，镜像会返回 403）。",
+    );
+
+    const foot = document.createElement("p");
+    foot.className = "muted";
+    foot.textContent = "在线预览（L2）不可用是分站鉴权所致，不是网络问题。";
+    sections.appendChild(foot);
+  };
+
+  load();
+
+  return () => {
+    alive = false;
+  };
+}

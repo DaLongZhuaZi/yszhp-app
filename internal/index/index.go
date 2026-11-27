@@ -233,6 +233,12 @@ func (s *Service) IngestIndex(ctx context.Context, doc *Document) error {
 		}
 		nodes = append(nodes, n)
 	}
+	// Companion PDFs are linked locally at ingest (index.json has no
+	// companion field): LinkCompanionPDFs computes fs_nodes
+	// .companion_pdf_path from same-directory PDFs before the rebuild
+	// writes the rows. Rows already stored are re-linked on the next
+	// rebuild; a skipped ingest (same generated_at) does not re-link.
+	nodes = LinkCompanionPDFs(nodes)
 	if err := s.store.ReplaceAll(ctx, nodes); err != nil {
 		s.setLastError(err.Error())
 		return fmt.Errorf("index: rebuild failed: %w", err)
