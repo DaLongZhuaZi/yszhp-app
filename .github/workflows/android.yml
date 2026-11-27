@@ -26,6 +26,16 @@ jobs:
       - name: Set NDK home
         run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile
+      - name: Diagnose Maven reachability
+        run: |
+          for u in \
+            "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom" \
+            "https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom" \
+            "https://plugins.gradle.org/m2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom"; do
+            echo "== $u"; curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" --max-time 20 "$u" || echo "curl failed: $?"
+          done
+          getent hosts repo.maven.apache.org || nslookup repo.maven.apache.org || true
+          env | grep -i proxy || echo "no proxy env"
       - name: Build Android APK
         run: ./node_modules/.bin/mygo build -platform android/amd64
       - name: Upload APK
