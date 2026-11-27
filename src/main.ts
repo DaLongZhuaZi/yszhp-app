@@ -1,10 +1,15 @@
 // App shell: bottom tab bar + route rendering + login gate + toast.
-// Tabs: 目录 / 搜索 are live pages. 下载 / 离线库 / 设置 are placeholder
-// pages ("即将推出") until their milestones land — the 5-tab structure
-// stays as plan §6 specifies, so the bar does not shift under the user.
+// Tabs: 目录 / 搜索 / 下载 are live pages (M2 added downloads).
+// 离线库 / 设置 are placeholder pages ("即将推出") until their
+// milestones land — the 5-tab structure stays as plan §6 specifies,
+// so the bar does not shift under the user. #/login is a standalone
+// notice page (no tab): the source station is shut down, login is
+// unavailable, and the page only says so.
 import { navigate, onRouteChange, type Route } from "./router";
 import { renderCatalogPage } from "./pages/catalog";
 import { renderSearchPage } from "./pages/search";
+import { renderDownloadsPage } from "./pages/downloads";
+import { renderLoginPage } from "./pages/login";
 import { ensureLoggedIn } from "./components/login-dialog";
 
 const page = document.querySelector<HTMLElement>("#page")!;
@@ -19,7 +24,6 @@ const TAB_HASH: Record<string, string> = {
 };
 
 const PLACEHOLDER: Record<string, { title: string; milestone: string }> = {
-  downloads: { title: "下载", milestone: "M2" },
   library: { title: "离线库", milestone: "M3" },
   settings: { title: "设置", milestone: "M5" },
 };
@@ -49,12 +53,17 @@ function renderPlaceholder(name: keyof typeof PLACEHOLDER): void {
 }
 
 function setActiveTab(route: Route): void {
+  // Login has no tab: nothing is marked active.
   const active =
     route.name === "catalog"
       ? "catalog"
       : route.name === "search"
         ? "search"
-        : route.page;
+        : route.name === "downloads"
+          ? "downloads"
+          : route.name === "login"
+            ? ""
+            : route.page;
   for (const tab of tabButtons) {
     tab.classList.toggle("active", tab.dataset.route === active);
   }
@@ -68,6 +77,10 @@ function render(route: Route): void {
     cleanup = renderCatalogPage(page, route.path);
   } else if (route.name === "search") {
     cleanup = renderSearchPage(page, route.q);
+  } else if (route.name === "downloads") {
+    cleanup = renderDownloadsPage(page);
+  } else if (route.name === "login") {
+    cleanup = renderLoginPage(page);
   } else {
     renderPlaceholder(route.page);
   }

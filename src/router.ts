@@ -3,14 +3,18 @@
 // Routes:
 //   #/catalog?path=...  directory browsing (default; bare `#/` means root)
 //   #/search?q=...      search results
-//   #/downloads | #/library | #/settings  placeholder pages (M2/M3/M5)
+//   #/downloads         download list (M2; real page, renderDownloadsPage)
+//   #/login             login-unavailable notice (M2; no tab, renderLoginPage)
+//   #/library | #/settings  placeholder pages (M3/M5)
 
 export type Route =
   | { name: "catalog"; path: string }
   | { name: "search"; q: string }
-  | { name: "placeholder"; page: "downloads" | "library" | "settings" };
+  | { name: "downloads"; page: "downloads" }
+  | { name: "login" }
+  | { name: "placeholder"; page: "library" | "settings" };
 
-const PLACEHOLDERS = ["downloads", "library", "settings"] as const;
+const PLACEHOLDERS = ["library", "settings"] as const;
 
 export function parseHash(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
@@ -19,10 +23,16 @@ export function parseHash(hash: string): Route {
   if (pathPart === "/search") {
     return { name: "search", q: params.get("q") ?? "" };
   }
+  if (pathPart === "/downloads") {
+    return { name: "downloads", page: "downloads" };
+  }
+  if (pathPart === "/login") {
+    return { name: "login" };
+  }
   if ((PLACEHOLDERS as readonly string[]).includes(pathPart.slice(1))) {
     return {
       name: "placeholder",
-      page: pathPart.slice(1) as "downloads" | "library" | "settings",
+      page: pathPart.slice(1) as "library" | "settings",
     };
   }
   // Default: catalog. Bare `#/` and `#/catalog` both mean root.
