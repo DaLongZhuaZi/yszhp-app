@@ -1,30 +1,80 @@
-// Minimal app shell: mount point + bottom tab bar + route placeholder.
-// Pages land in later milestones (M1 catalog/search, M2 downloads,
-// M3 library, M5 settings); no Go bindings are called here.
-
-const routes = ["catalog", "search", "downloads", "library", "settings"] as const;
-type Route = (typeof routes)[number];
-
-const labels: Record<Route, string> = {
-  catalog: "目录",
-  search: "搜索",
-  downloads: "下载",
-  library: "离线库",
-  settings: "设置",
-};
+// App shell: bottom tab bar + route rendering + login gate + toast.
+// Tabs: 目录 / 搜索 are live pages. 下载 / 离线库 / 设置 are placeholder
+// pages ("即将推出") until their milestones land — the 5-tab structure
+// stays as plan §6 specifies, so the bar does not shift under the user.
+import { navigate, onRouteChange, type Route } from "./router";
+import { renderCatalogPage } from "./pages/catalog";
+import { renderSearchPage } from "./pages/search";
+import { ensureLoggedIn } from "./components/login-dialog";
 
 const page = document.querySelector<HTMLElement>("#page")!;
-const tabs = [...document.querySelectorAll<HTMLButtonElement>("#tabs button")];
+const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("#tabs button")];
 
-function render(route: Route): void {
-  page.textContent = `「${labels[route]}」页面占位`;
-  for (const tab of tabs) {
-    tab.classList.toggle("active", tab.dataset.route === route);
+const TAB_HASH: Record<string, string> = {
+  catalog: "#/catalog",
+  search: "#/search",
+  downloads: "#/downloads",
+  library: "#/library",
+  settings: "#/settings",
+};
+
+const PLACEHOLDER: Record<string, { title: string; milestone: string }> = {
+  downloads: { title: "下载", milestone: "M2" },
+  library: { title: "离线库", milestone: "M3" },
+  settings: { title: "设置", milestone: "M5" },
+};
+
+for (const tab of tabButtons) {
+  tab.addEventListener("click", () => {
+    const hash = TAB_HASH[tab.dataset.route ?? ""];
+    if (hash) navigate(hash);
+  });
+}
+
+let cleanup: (() => void) | null = null;
+
+function renderPlaceholder(name: keyof typeof PLACEHOLDER): void {
+  const info = PLACEHOLDER[name];
+  if (!info) return;
+  page.innerHTML = "";
+  const el = document.createElement("div");
+  el.className = "centered-state placeholder-page";
+  const h = document.createElement("h2");
+  h.textContent = info.title;
+  const p = document.createElement("p");
+  p.className = "muted";
+  p.textContent = `即将推出（${info.milestone}）`;
+  el.append(h, p);
+  page.appendChild(el);
+}
+
+function setActiveTab(route: Route): void {
+  const active =
+    route.name === "catalog"
+      ? "catalog"
+      : route.name === "search"
+        ? "search"
+        : route.page;
+  for (const tab of tabButtons) {
+    tab.classList.toggle("active", tab.dataset.route === active);
   }
 }
 
-for (const tab of tabs) {
-  tab.addEventListener("click", () => render(tab.dataset.route as Route));
+function render(route: Route): void {
+  cleanup?.();
+  cleanup = null;
+  setActiveTab(route);
+  if (route.name === "catalog") {
+    cleanup = renderCatalogPage(page, route.path);
+  } else if (route.name === "search") {
+    cleanup = renderSearchPage(page, route.q);
+  } else {
+    renderPlaceholder(route.page);
+  }
 }
 
-render("catalog");
+onRouteChange(render);
+
+// Login gate: no token on first launch, or Auth reporting re-login is
+// needed, pops the login dialog. Rendering does not wait for it.
+void ensureLoggedIn();

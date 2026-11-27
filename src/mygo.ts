@@ -142,3 +142,17 @@ export const Search = {
    */
   searchRemote: bind<[string, string, number, number], SearchResultItem[]>("Search.SearchRemote", (query: string, parent: string, page: number, perPage: number) => [query, parent, page, perPage]),
 } as const;
+
+/**
+ * PreferencesStore is the minimal System binding: settings + search
+ * history persistence only, no other methods.
+ */
+export const System = {
+  /**
+   * GetSetting reads a setting value. A missing key returns "" and nil
+   * (not an error), so callers treat "" as "unset".
+   */
+  getSetting: bind<[string], string>("System.GetSetting", (key: string) => [key]),
+  /** SetSetting writes a setting value. */
+  setSetting: bind<[string, string], void>("System.SetSetting", (key: string, value: string) => [key, value]),
+} as const;

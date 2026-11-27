@@ -11,6 +11,7 @@ import (
 	"yszhp-mygo-spike/internal/config"
 	"yszhp-mygo-spike/internal/search"
 	"yszhp-mygo-spike/internal/store"
+	"yszhp-mygo-spike/internal/system"
 )
 
 // appKey is referenced so the linker keeps config.AppKey (and its -X
@@ -45,6 +46,10 @@ func main() {
 	mygo.BindAs("Auth", auth.NewAPI(authSvc))
 	mygo.BindAs("Catalog", catalogSvc)
 	mygo.BindAs("Search", searchSvc)
+	// System: minimal PreferencesStore (plan §4 System API). The
+	// Preferences plugin is Go-side only (M0.5 smoke.go), so the
+	// frontend reaches it through this binding, never directly.
+	mygo.BindAs("System", system.PreferencesStore{})
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{

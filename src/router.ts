@@ -1,0 +1,62 @@
+// Hand-written hash router (no new dependency).
+//
+// Routes:
+//   #/catalog?path=...  directory browsing (default; bare `#/` means root)
+//   #/search?q=...      search results
+//   #/downloads | #/library | #/settings  placeholder pages (M2/M3/M5)
+
+export type Route =
+  | { name: "catalog"; path: string }
+  | { name: "search"; q: string }
+  | { name: "placeholder"; page: "downloads" | "library" | "settings" };
+
+const PLACEHOLDERS = ["downloads", "library", "settings"] as const;
+
+export function parseHash(hash: string): Route {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  const [pathPart = "", queryPart] = raw.split("?");
+  const params = new URLSearchParams(queryPart ?? "");
+  if (pathPart === "/search") {
+    return { name: "search", q: params.get("q") ?? "" };
+  }
+  if ((PLACEHOLDERS as readonly string[]).includes(pathPart.slice(1))) {
+    return {
+      name: "placeholder",
+      page: pathPart.slice(1) as "downloads" | "library" | "settings",
+    };
+  }
+  // Default: catalog. Bare `#/` and `#/catalog` both mean root.
+  return { name: "catalog", path: params.get("path") ?? "/" };
+}
+
+export function catalogUrl(path: string): string {
+  return path === "/" ? "#/catalog" : `#/catalog?path=${encodeURIComponent(path)}`;
+}
+
+export function searchUrl(q: string): string {
+  return q === "" ? "#/search" : `#/search?q=${encodeURIComponent(q)}`;
+}
+
+export function navigate(hash: string): void {
+  if (location.hash === hash) {
+    // Same hash (e.g. re-clicking the active tab): still re-render.
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    return;
+  }
+  location.hash = hash;
+}
+
+/** Update the hash without firing a route re-render (e.g. typing in search). */
+export function replaceHash(hash: string): void {
+  history.replaceState(null, "", hash);
+}
+
+export type RouteListener = (route: Route) => void;
+
+/** Subscribe to route changes; the listener is called immediately with the current route. */
+export function onRouteChange(listener: RouteListener): () => void {
+  const handler = () => listener(parseHash(location.hash));
+  window.addEventListener("hashchange", handler);
+  handler();
+  return () => window.removeEventListener("hashchange", handler);
+}
