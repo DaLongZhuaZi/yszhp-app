@@ -42,20 +42,46 @@ jobs:
         run: go vet ./...
       - name: Go test
         run: go test ./...
-      - name: Build Android APK
+      - name: Build Android APK (amd64)
         # X-App-Key injection via ldflags: mygo v0.10.0 appends MYGO_LDFLAGS
         # after its own flags (cmd/mygo/build.go: extraLDFlags, also used by
         # the Android build in cmd/mygo/android.go), so this -X wins.
         # Empty secret assigns an empty AppKey and the build still succeeds;
         # the secret value is never echoed (GitHub also masks it in logs).
+        # mygo writes every arch to the same file name
+        # (build/android/yszhp-<version>.apk), so each build is moved aside
+        # before the next one or it would be overwritten.
         env:
           MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
-        run: ./node_modules/.bin/mygo build -platform android/amd64
-      - name: Upload APK
+        run: |
+          ./node_modules/.bin/mygo build -platform android/amd64
+          mkdir -p apk/amd64
+          for f in build/android/*.apk dist/android/*.apk; do
+            [ -e "$f" ] || continue
+            mv "$f" "apk/amd64/$(basename "$f" .apk)-amd64.apk"
+          done
+      - name: Build Android APK (arm64)
+        # Same ldflags injection as the amd64 build; arm64-v8a is what
+        # real ARM64 phones need (the amd64-only 0.0.1 APK was rejected
+        # as incompatible on the user's phone).
+        env:
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+        run: |
+          ./node_modules/.bin/mygo build -platform android/arm64
+          mkdir -p apk/arm64
+          for f in build/android/*.apk dist/android/*.apk; do
+            [ -e "$f" ] || continue
+            mv "$f" "apk/arm64/$(basename "$f" .apk)-arm64.apk"
+          done
+      - name: Upload APK (amd64)
         uses: actions/upload-artifact@v4
         with:
-          name: yszhp-mygo-app-apk
-          path: |
-            build/android/*.apk
-            dist/android/*.apk
+          name: yszhp-mygo-app-apk-amd64
+          path: apk/amd64/*.apk
+          if-no-files-found: error
+      - name: Upload APK (arm64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: yszhp-mygo-app-apk-arm64
+          path: apk/arm64/*.apk
           if-no-files-found: error
