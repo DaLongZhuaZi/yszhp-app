@@ -20,8 +20,6 @@
 body {
   margin: 0;
   min-height: 100vh;
-  display: grid;
-  place-items: center;
   background: var(--bg);
   color: var(--fg);
 }
@@ -65,6 +63,43 @@ button {
   border-color: var(--accent);
   color: white;
   cursor: pointer;
+}
+
+/* App shell: full-height column, page area + fixed bottom tab bar. */
+#app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+#app #page {
+  flex: 1;
+  width: min(720px, 92vw);
+  margin: 0 auto;
+  padding: 1.5rem 0;
+}
+
+#tabs {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  background: var(--card);
+  border-top: 1px solid color-mix(in srgb, var(--muted) 30%, transparent);
+}
+
+#tabs button {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.75rem 0;
+}
+
+#tabs button.active {
+  color: var(--accent);
 }
 
 .card:empty {

@@ -1,8 +1,8 @@
 import { defineConfig } from "mygo-cli";
 
 export default defineConfig({
-  name: "yszhp-mygo-spike",
-  identifier: "com.example.yszhpmygospike",
+  name: "yszhp",
+  identifier: "xyz.gyrs.yszhp.yszhp_app",
   version: "0.1.0",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
