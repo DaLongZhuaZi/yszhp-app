@@ -139,6 +139,12 @@ export interface PreparedFile {
   downloaded: boolean;
 }
 
+/** Progress is the update-progress event payload (download-progress style). */
+export interface Progress {
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
 /** ReadingProgress is one row of reading_progress. */
 export interface ReadingProgress {
   remotePath: string;
@@ -200,6 +206,15 @@ export interface SearchResultItem {
   source: string;
 }
 
+/** Status is the updater state the settings page shows. */
+export interface Status {
+  currentVersion: string;
+  currentVersionCode: number;
+  lastCheckAt: string;
+  lastUpdateVersion: string;
+  downloadedPath: string;
+}
+
 /**
  * StorageInfo is the L1/L2/L3 storage summary for the settings page:
  * offline (L3, never auto-evicted) and preview (L2, LRU) totals.
@@ -220,6 +235,31 @@ export interface StorageInfo {
    * cannot be determined (e.g. Windows, where Statfs is unavailable).
    */
   freeBytes: number;
+}
+
+/** UpdateInfo is what CheckForUpdate returns for a newer version. */
+export interface UpdateInfo {
+  version: string;
+  versionCode: number;
+  apkUrl: string;
+  sha256: string;
+  signature: string;
+  size: number;
+  changelog: string;
+  publishedAt?: string;
+  minVersionCode?: number;
+  /**
+   * Force is true when the running version is below the feed's
+   * MinVersionCode: the old version will stop working (e.g. after an
+   * AppKey rotation) and the user must update.
+   */
+  force: boolean;
+  /**
+   * CurrentVersion / CurrentVersionCode are what the feed was compared
+   * against, for the UI to show "0.0.6 -> 0.0.7".
+   */
+  currentVersion: string;
+  currentVersionCode: number;
 }
 
 /** UserInfo mirrors OpenList /api/me (openlist_client.dart OpenListUserInfo). */
@@ -575,6 +615,41 @@ export const System = {
   setSetting: bind<[string, string], void>("System.SetSetting", (key: string, value: string) => [key, value]),
 } as const;
 
+/** Service is the Updater binding. It is safe for concurrent use. */
+export const Updater = {
+  /**
+   * CheckForUpdate fetches the feed (primary node, then fallback) and
+   * returns the newer version, or (nil, nil) when the app is up to date.
+   * A feed versionCode at or below the running one is never an update:
+   * that rule also blocks downgrades from a tampered or stale feed.
+   */
+  checkForUpdate: bind<[], UpdateInfo | null>("Updater.CheckForUpdate", () => []),
+  /**
+   * DownloadUpdate checks the feed and downloads the newer APK, verifying
+   * size, sha256 and the Ed25519 signature before the file is left in
+   * place. It returns the absolute path of the verified APK, or
+   * ErrNoUpdate when the app is up to date. Installation itself is a
+   * user-confirmed sideload (see package doc): there is no mygo API that
+   * fires the package installer, so the settings page shows this path and
+   * the tap-to-install steps; ShareDownloadedAPK opens the system share
+   * sheet for the file as a convenience.
+   *
+   * A failed or refused download never leaves a partial or unverified file
+   * behind: the download goes to a .part file and is renamed only after
+   * every check passes.
+   */
+  downloadUpdate: bind<[], string>("Updater.DownloadUpdate", () => []),
+  /** GetStatus reports the updater state for the settings page. */
+  getStatus: bind<[], Status>("Updater.GetStatus", () => []),
+  /**
+   * ShareDownloadedAPK opens the system share sheet for a verified APK
+   * (mygo.Shell.OpenPath; on Android this is an ACTION_SEND share, not an
+   * install intent — the user still taps the APK in a file manager to
+   * install it). The path must be a file DownloadUpdate returned.
+   */
+  shareDownloadedAPK: bind<[string], void>("Updater.ShareDownloadedAPK", (path: string) => [path]),
+} as const;
+
 // ---- Events ----
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
@@ -587,4 +662,11 @@ export const events = {
    * `mygo generate` includes it.
    */
   downloadProgress: event<DownloadProgress>("download-progress"),
+  /**
+   * ProgressEvent is the Go-side progress event. Declared at package level
+   * so `mygo generate` includes it (same pattern as Mirror's
+   * DownloadProgressEvent); the frontend subscribes with
+   * events.updateProgress.on(...).
+   */
+  updateProgress: event<Progress>("update-progress"),
 } as const;

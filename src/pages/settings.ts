@@ -35,6 +35,14 @@ import { Auth, Library, Mirror, System } from "../mygo";
 import { navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
+import {
+  checkForUpdate,
+  downloadUpdate,
+  getStatus,
+  onUpdateProgress,
+  shareDownloadedApk,
+  type UpdateInfo,
+} from "../services/updater";
 
 export const THEME_KEY = "theme";
 export const L2_LIMIT_KEY = "l2_cache_limit_mb";
@@ -239,6 +247,141 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   nodeSec.body.appendChild(nodeGroup.el);
   el.appendChild(nodeSec.section);
 
+  // ---- App update (M6c) ----
+  // Check + download + verify only. mygo v0.10.0 has no API that fires
+  // the Android package installer, so installation is a user-confirmed
+  // sideload: the verified APK lands in the app's external files dir
+  // and the page shows the exact path plus the tap-to-install steps.
+  // The system installer then checks the APK's release signature
+  // against the installed app (same keystore key = update allowed).
+  const updateSec = createSection(
+    "应用更新",
+    "从镜像 feed 检查新版本。下载前校验大小、SHA-256 与 Ed25519 签名，任一不通过都不留文件；安装需你手动点安装包确认。",
+  );
+  const updateLine = document.createElement("p");
+  updateLine.className = "settings-note";
+  updateLine.textContent = "当前版本：读取中…";
+  const updateChangelog = document.createElement("p");
+  updateChangelog.className = "settings-note";
+  updateChangelog.textContent = "";
+  const updateCheckBtn = document.createElement("button");
+  updateCheckBtn.type = "button";
+  updateCheckBtn.className = "option-btn";
+  updateCheckBtn.textContent = "检查更新";
+  const updateDownloadBtn = document.createElement("button");
+  updateDownloadBtn.type = "button";
+  updateDownloadBtn.className = "option-btn";
+  updateDownloadBtn.textContent = "下载更新";
+  updateDownloadBtn.disabled = true;
+  const updateShareBtn = document.createElement("button");
+  updateShareBtn.type = "button";
+  updateShareBtn.className = "option-btn";
+  updateShareBtn.textContent = "分享安装包";
+  updateShareBtn.disabled = true;
+  const updateProgress = document.createElement("p");
+  updateProgress.className = "settings-note";
+  updateProgress.textContent = "";
+  updateSec.body.append(
+    updateLine,
+    updateChangelog,
+    updateCheckBtn,
+    updateDownloadBtn,
+    updateShareBtn,
+    updateProgress,
+  );
+  el.appendChild(updateSec.section);
+
+  let pendingUpdate: UpdateInfo | null = null;
+  let downloadedApkPath = "";
+
+  async function refreshUpdateLine(): Promise<void> {
+    try {
+      const st = await getStatus();
+      updateLine.textContent =
+        `当前版本：${st.currentVersion}（versionCode ${st.currentVersionCode}）` +
+        (st.lastCheckAt ? `，上次检查：${st.lastCheckAt}` : "，尚未检查过更新");
+      if (st.downloadedPath) {
+        downloadedApkPath = st.downloadedPath;
+        updateShareBtn.disabled = false;
+        updateProgress.textContent = `已下载并校验通过：${st.downloadedPath}。用文件管理器打开该文件并点击安装；首次安装需在系统设置中允许安装未知应用。`;
+      }
+    } catch {
+      updateLine.textContent = "当前版本：未知（更新服务不可用）";
+    }
+  }
+
+  async function onCheckUpdate(): Promise<void> {
+    updateCheckBtn.disabled = true;
+    updateLine.textContent = "正在检查更新…";
+    try {
+      const info = await checkForUpdate();
+      pendingUpdate = info;
+      if (info === null) {
+        updateLine.textContent = "已是最新版本。";
+        updateChangelog.textContent = "";
+        updateDownloadBtn.disabled = true;
+      } else {
+        updateLine.textContent =
+          `发现新版本 ${info.version}（versionCode ${info.versionCode}），当前 ${info.currentVersion}` +
+          (info.force ? "。该版本为强制更新，旧版将停止工作，请尽快更新。" : "。");
+        updateChangelog.textContent = info.changelog
+          ? `更新内容：${info.changelog}`
+          : "";
+        updateDownloadBtn.disabled = false;
+      }
+    } catch {
+      updateLine.textContent = "检查更新失败：网络或 feed 不可用，稍后再试。";
+      showToast("检查更新失败");
+    } finally {
+      updateCheckBtn.disabled = false;
+    }
+  }
+
+  async function onDownloadUpdate(): Promise<void> {
+    if (pendingUpdate === null) return;
+    updateDownloadBtn.disabled = true;
+    updateCheckBtn.disabled = true;
+    updateProgress.textContent = "正在下载…";
+    const off = onUpdateProgress((p) => {
+      updateProgress.textContent =
+        p.totalBytes > 0
+          ? `正在下载… ${formatSize(p.downloadedBytes)} / ${formatSize(p.totalBytes)}`
+          : `正在下载… ${formatSize(p.downloadedBytes)}`;
+    });
+    try {
+      const path = await downloadUpdate();
+      downloadedApkPath = path;
+      pendingUpdate = null;
+      updateDownloadBtn.disabled = true;
+      updateShareBtn.disabled = false;
+      updateProgress.textContent =
+        `已下载并校验通过：${path}。用文件管理器打开该文件并点击安装；` +
+        "安装时系统会核对签名（与已装应用同一签名才能升级，签名不同会被拒绝）。";
+      showToast("更新包已下载并校验通过");
+    } catch (e) {
+      updateProgress.textContent =
+        "下载失败：安装包未通过校验或网络中断，未留下任何文件。稍后再试。";
+      showToast(`下载更新失败：${e instanceof Error ? e.message : "未知错误"}`);
+      updateDownloadBtn.disabled = false;
+    } finally {
+      off();
+      updateCheckBtn.disabled = false;
+    }
+  }
+
+  async function onShareApk(): Promise<void> {
+    if (!downloadedApkPath) return;
+    try {
+      await shareDownloadedApk(downloadedApkPath);
+    } catch {
+      showToast("分享失败：请用文件管理器直接打开安装包文件");
+    }
+  }
+
+  updateCheckBtn.addEventListener("click", () => void onCheckUpdate());
+  updateDownloadBtn.addEventListener("click", () => void onDownloadUpdate());
+  updateShareBtn.addEventListener("click", () => void onShareApk());
+
   // ---- Account ----
   const accountSec = createSection(
     "用户",
@@ -352,6 +495,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
     nodeGroup.setActive(node);
     await refreshLimitLine();
     await loadAccount();
+    await refreshUpdateLine();
   }
 
   void load();

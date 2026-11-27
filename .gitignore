@@ -3,3 +3,8 @@ node_modules/
 /build/
 /.mygo/
 mygo_windows_*.syso
+# Keystores never belong in the repo (M6b: real keystore lives in the
+# MYGO_ANDROID_KEYSTORE_BASE64 Secret; the throwaway keystore is
+# generated inside CI and never written to the checkout).
+*.jks
+*.keystore

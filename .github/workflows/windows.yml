@@ -1,0 +1,71 @@
+name: Windows app build
+
+# mygo-app: build the mygo app for Windows on a Windows runner.
+# TX_2 (Windows) is not used for builds; it is only for running/verification.
+# No Java / Android SDK: the Windows target is plain Go + the WebView2
+# Runtime (mygo v0.10.0 needs no cgo, so any host could cross-compile it,
+# but the Windows runner is the CLI's native path: NSIS for the installer
+# and the -H=windowsgui link both come from the Windows build itself).
+# Build command (verified against mygo v0.10.0 source, cmd/mygo/build.go):
+#   mygo build -platform windows/amd64
+# Output: build/windows-amd64/yszhp.exe (+ NSIS installer
+# yszhp-setup-0.0.7-amd64.exe when makensis is present; the exe is the
+# artifact, the installer is a byproduct and is not uploaded here).
+on:
+  push:
+    branches: [mygo-app]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - run: bun install --frozen-lockfile
+      - name: Go vet
+        run: go vet ./...
+      - name: Go test
+        run: go test ./...
+      - name: Build Windows exe (amd64)
+        # X-App-Key injection via ldflags: same pattern as android.yml
+        # (mygo v0.10.0 appends MYGO_LDFLAGS after its own flags,
+        # cmd/mygo/build.go: extraLDFlags). Empty secret assigns an empty
+        # AppKey and the build still succeeds; the secret value is never
+        # echoed (GitHub also masks it in logs). Without it the exe would
+        # still launch, but mirror downloads would fail auth.
+        # git bash, so the command is identical to android.yml.
+        shell: bash
+        env:
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+        run: ./node_modules/.bin/mygo build -platform windows/amd64
+      - name: Verify exe (PE magic)
+        # The exe must exist, be non-trivial in size, and start with the
+        # PE magic "MZ" (0x4D 0x5A). This checks the artifact is a real
+        # Windows executable, not a failed/empty build output; it does
+        # NOT check that the app launches or renders (that needs TX_2).
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/windows-amd64/yszhp.exe -ErrorAction Stop
+          Write-Host ("exe: {0}  size: {1} bytes" -f $exe.FullName, $exe.Length)
+          if ($exe.Length -lt 1024) { throw "exe suspiciously small: $($exe.Length) bytes" }
+          $fs = [System.IO.File]::OpenRead($exe.FullName)
+          try {
+            $magic = New-Object byte[] 2
+            if ($fs.Read($magic, 0, 2) -ne 2) { throw "cannot read exe header" }
+          } finally { $fs.Close() }
+          if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
+            throw ("exe does not start with MZ magic: 0x{0:X2} 0x{1:X2}" -f $magic[0], $magic[1])
+          }
+          Write-Host "MZ magic OK"
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: yszhp-mygo-app-windows-exe
+          path: build/windows-amd64/yszhp.exe
+          if-no-files-found: error

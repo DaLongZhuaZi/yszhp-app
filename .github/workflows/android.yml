@@ -85,3 +85,137 @@ jobs:
           name: yszhp-mygo-app-apk-arm64
           path: apk/arm64/*.apk
           if-no-files-found: error
+
+  # M6b: release-signing verification with a throwaway keystore.
+  #
+  # mygo v0.10.0 has NO --release flag: `mygo build -platform android`
+  # always runs :app:assembleRelease, and the ONLY switch between debug
+  # and release signing is android.keystore in mygo.config.ts
+  # (cmd/mygo/android.go: buildAndroid + gradle(); the generated
+  # app/build.gradle.kts uses signingConfigs.release iff the mygoKeystore
+  # Gradle property is present, else the debug signing config). The
+  # passwords come from MYGO_ANDROID_KEYSTORE_PASSWORD (required when a
+  # keystore is set) and MYGO_ANDROID_KEY_PASSWORD (optional, defaults
+  # to the keystore password).
+  #
+  # The committed mygo.config.ts intentionally has NO keystore (see its
+  # comment): committing one would break the debug builds above, which
+  # run without the password env var. So this job injects keystore +
+  # keyAlias into mygo.config.ts transiently, builds, verifies, then
+  # restores the file (always, even on failure). The debug job is
+  # untouched and keeps producing debug-signed APKs.
+  #
+  # The keystore is generated here, in this run only: alias
+  # yszhp-throwaway, 30-day validity, a DN that says verification-only.
+  # It NEVER ships: the APK it signs is uploaded as a separate,
+  # explicitly named verification-only artifact, never mixed with the
+  # debug artifacts. The real keystore design (separate alias, 25-year
+  # validity, base64 in a Secret, backup + rotation) is in
+  # docs/release-signing-design.md and is NOT created here.
+  #
+  # Only arm64 is built: signing is arch-independent (same Gradle
+  # signingConfig for every ABI) and the debug job already covers both
+  # architectures; one arch proves the signing path.
+  android-release-throwaway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+      - name: Set NDK home
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: bun install --frozen-lockfile
+      - name: Generate throwaway keystore (verification-only, never ships)
+        # The password comes from the THROWAWAY_KEYSTORE_PASSWORD secret
+        # (coordinator-created; the value is never echoed and GitHub
+        # masks it in logs). -keypass equals -storepass, so the build
+        # relies on mygo's default (MYGO_ANDROID_KEY_PASSWORD unset =
+        # keystore password).
+        env:
+          THROWAWAY_KEYSTORE_PASSWORD: ${{ secrets.THROWAWAY_KEYSTORE_PASSWORD }}
+        run: |
+          keytool -genkeypair \
+            -keystore "${{ runner.temp }}/yszhp-throwaway.jks" \
+            -storepass "$THROWAWAY_KEYSTORE_PASSWORD" \
+            -keypass "$THROWAWAY_KEYSTORE_PASSWORD" \
+            -alias yszhp-throwaway \
+            -keyalg RSA -keysize 2048 -validity 30 \
+            -dname "CN=yszhp-throwaway-verification-only, OU=CI, O=yszhp"
+          keytool -list -keystore "${{ runner.temp }}/yszhp-throwaway.jks" \
+            -storepass "$THROWAWAY_KEYSTORE_PASSWORD" -alias yszhp-throwaway
+      - name: Inject throwaway keystore into mygo.config.ts (transient)
+        # mygo resolves a relative android.keystore against the project
+        # root and passes an absolute path through unchanged
+        # (cmd/mygo/config.go: Config.path); the runner-temp absolute
+        # path is used so nothing is written into the checkout.
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/yszhp-throwaway.jks
+        run: |
+          python3 - "$KEYSTORE_PATH" <<'EOF'
+          import sys
+          path = sys.argv[1]
+          with open("mygo.config.ts") as f:
+              text = f.read()
+          anchor = "    versionCode: 7,\n"
+          inject = anchor + f'    keystore: "{path}",\n    keyAlias: "yszhp-throwaway",\n'
+          assert text.count(anchor) == 1, "mygo.config.ts: versionCode anchor not found exactly once"
+          with open("mygo.config.ts", "w") as f:
+              f.write(text.replace(anchor, inject, 1))
+          EOF
+          grep -n "keystore\|keyAlias" mygo.config.ts
+      - name: Go vet
+        run: go vet ./...
+      - name: Go test
+        run: go test ./...
+      - name: Build Android APK (arm64, throwaway release-signed)
+        # Same X-App-Key ldflags injection as the debug builds; plus the
+        # keystore password mygo requires when android.keystore is set.
+        # MYGO_ANDROID_KEY_PASSWORD is deliberately unset: it defaults
+        # to the keystore password (see the job header).
+        env:
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.THROWAWAY_KEYSTORE_PASSWORD }}
+        run: |
+          ./node_modules/.bin/mygo build -platform android/arm64
+          mkdir -p apk/release-throwaway
+          for f in build/android/*.apk dist/android/*.apk; do
+            [ -e "$f" ] || continue
+            mv "$f" "apk/release-throwaway/$(basename "$f" .apk)-arm64-release-throwaway.apk"
+          done
+      - name: Verify release signature
+        # apksigner ships with build-tools 36.0.0 (installed above).
+        # --verbose fails the step when the APK is unsigned or the
+        # signature is broken; the DN grep proves the signer is the
+        # throwaway key (CN=yszhp-throwaway-verification-only), not the
+        # Android debug key.
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          APK=$(ls apk/release-throwaway/*.apk)
+          echo "verifying $APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | grep -q "CN=yszhp-throwaway-verification-only" \
+            || { echo "ERROR: APK is not signed with the throwaway key"; exit 1; }
+          echo "OK: APK is release-signed with the throwaway key (verification-only)"
+      - name: Upload APK (release, throwaway-signed, verification-only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: yszhp-mygo-app-apk-release-throwaway
+          path: apk/release-throwaway/*.apk
+          if-no-files-found: error
+      - name: Restore mygo.config.ts
+        if: always()
+        run: |
+          git checkout -- mygo.config.ts
+          git diff --exit-code -- mygo.config.ts
+

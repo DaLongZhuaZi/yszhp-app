@@ -18,6 +18,7 @@ import (
 	"yszhp-mygo-spike/internal/securestore"
 	"yszhp-mygo-spike/internal/store"
 	"yszhp-mygo-spike/internal/system"
+	"yszhp-mygo-spike/internal/updater"
 )
 
 // appKey is referenced so the linker keeps config.AppKey (and its -X
@@ -160,6 +161,18 @@ func main() {
 	// Preferences plugin is Go-side only (M0.5 smoke.go), so the
 	// frontend reaches it through this binding, never directly.
 	mygo.BindAs("System", system.PreferencesStore{})
+
+	// M6c updater: check + download + verify against the mirror feed
+	// (internal/updater). A creation failure only disables the update
+	// check; the app still boots. The current version comes from
+	// mygo.App.Version() (mygo.config.ts); the versionCode is derived
+	// from it with mygo's own major*10000+minor*100+patch rule, which
+	// matches the explicitly pinned versionCode in the config.
+	if updaterSvc, uerr := updater.NewService(mygo.App.Version()); uerr != nil {
+		log.Printf("updater: cannot create service (%v); update checks unavailable", uerr)
+	} else {
+		mygo.BindAs("Updater", updaterSvc)
+	}
 
 	mygo.App.WhenReady(func() {
 		// M3: the vault watcher and the background sync schedule need
