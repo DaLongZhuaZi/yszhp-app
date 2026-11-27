@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"log"
 
 	"github.com/egoist/mygo"
 
+	"yszhp-mygo-spike/internal/auth"
+	"yszhp-mygo-spike/internal/catalog"
 	"yszhp-mygo-spike/internal/config"
+	"yszhp-mygo-spike/internal/store"
 )
 
 // appKey is referenced so the linker keeps config.AppKey (and its -X
@@ -14,10 +18,26 @@ import (
 // the injected value only survives `go build -ldflags "-s -w"` when the
 // variable is really read).
 func main() {
+	// Pin the app name before anything resolves a user-data path:
+	// App.Name() otherwise defaults to the executable name, which under
+	// `go run` / `mygo generate` is a temp binary (the DB would land in a
+	// different directory every run). "yszhp" matches mygo.config.ts.
+	mygo.App.SetName("yszhp")
+
 	if config.AppKey == "" {
 		// No secret value is logged here, only the fact that it is empty.
 		log.Print("X-App-Key not configured (MIRROR_APP_KEY was empty at build time); mirror requests will omit the header")
 	}
+
+	// M1 services (binding registration only; implementations live in
+	// internal/). Token storage is the memory TokenStore for now; the
+	// native Keystore/Keychain module replaces it without touching Auth.
+	tokenStore := auth.NewMemoryTokenStore()
+	authSvc := auth.NewService(tokenStore)
+	catalogSvc := catalog.NewService(authSvc, catalog.WithStore(openStore()))
+	mygo.BindAs("Auth", auth.NewAPI(authSvc))
+	mygo.BindAs("Catalog", catalogSvc)
+
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:           "云上杂货铺",
@@ -36,4 +56,21 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// openStore opens the SQLite index at the default path
+// (<user-data>/db/yszhp.sqlite). If that fails the app still boots with a
+// memory store (index not persisted); the failure is logged, never silent.
+func openStore() store.Store {
+	path, err := store.DefaultDBPath()
+	if err != nil {
+		log.Printf("store: cannot resolve DB path (%v); using memory store", err)
+		return store.NewMemoryStore()
+	}
+	s, err := store.OpenSQLiteStore(context.Background(), path)
+	if err != nil {
+		log.Printf("store: cannot open %s (%v); using memory store", path, err)
+		return store.NewMemoryStore()
+	}
+	return s
 }
