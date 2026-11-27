@@ -6,7 +6,8 @@
 //   #/downloads         download list (M2; real page, renderDownloadsPage)
 //   #/login             login-unavailable notice (M2; no tab, renderLoginPage)
 //   #/library           offline library (M3; real page, renderLibraryPage)
-//   #/settings          placeholder page (M5)
+//   #/settings          settings page (M5, renderSettingsPage)
+//   #/storage           storage management (M5; settings sub-page, no tab)
 
 export type Route =
   | { name: "catalog"; path: string }
@@ -14,11 +15,10 @@ export type Route =
   | { name: "downloads"; page: "downloads" }
   | { name: "library" }
   | { name: "login" }
+  | { name: "settings" }
+  | { name: "storage" }
   | { name: "pdf"; remote: string }
-  | { name: "office"; remote: string }
-  | { name: "placeholder"; page: "settings" };
-
-const PLACEHOLDERS = ["settings"] as const;
+  | { name: "office"; remote: string };
 
 export function parseHash(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
@@ -36,17 +36,17 @@ export function parseHash(hash: string): Route {
   if (pathPart === "/login") {
     return { name: "login" };
   }
+  if (pathPart === "/settings") {
+    return { name: "settings" };
+  }
+  if (pathPart === "/storage") {
+    return { name: "storage" };
+  }
   if (pathPart === "/pdf") {
     return { name: "pdf", remote: params.get("remote") ?? "" };
   }
   if (pathPart === "/office") {
     return { name: "office", remote: params.get("remote") ?? "" };
-  }
-  if ((PLACEHOLDERS as readonly string[]).includes(pathPart.slice(1))) {
-    return {
-      name: "placeholder",
-      page: pathPart.slice(1) as "settings",
-    };
   }
   // Default: catalog. Bare `#/` and `#/catalog` both mean root.
   return { name: "catalog", path: params.get("path") ?? "/" };

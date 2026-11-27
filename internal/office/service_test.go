@@ -76,10 +76,10 @@ func TestResolve(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := libSvc.RegisterDownload("/中文类/foo.docx", docxPath, "中文类", 1, ""); err != nil {
+	if err := libSvc.RegisterDownload("/中文类/foo.docx", docxPath, "中文类", 1, "", library.TierOffline); err != nil {
 		t.Fatal(err)
 	}
-	if err := libSvc.RegisterDownload("/中文类/foo.pdf", pdfPath, "中文类", 1, ""); err != nil {
+	if err := libSvc.RegisterDownload("/中文类/foo.pdf", pdfPath, "中文类", 1, "", library.TierOffline); err != nil {
 		t.Fatal(err)
 	}
 

@@ -83,21 +83,27 @@ func main() {
 	var libSvc *library.Service
 	vaultDir := ""
 	if p, ok := st.(store.DBProvider); ok {
-		libSvc, err = library.NewService(p.DB())
+		libOpts := []library.Option{}
+		if ps, ok := st.(interface{ Path() string }); ok && ps.Path() != "" {
+			libOpts = append(libOpts, library.WithDBPath(ps.Path()))
+		}
+		libSvc, err = library.NewService(p.DB(), libOpts...)
 		if err != nil {
 			log.Printf("library: cannot create service (%v); offline library unavailable", err)
 			libSvc = nil
 		} else {
 			mygo.BindAs("Library", libSvc)
 			// Download completion registers the finished file in the
-			// offline library. Fingerprint is passed empty so
+			// tier the task was downloaded in (offline for files the
+			// user keeps, preview for transient render artifacts
+			// such as companion PDFs). Fingerprint is passed empty so
 			// RegisterDownload computes it from the local file's
 			// stat (size|mtime) — the same basis RefreshFromDisk
 			// uses. Never pass the download ETag: it is a different
 			// format from ComputeFingerprint(size|modified|hashInfo).
 			if mirrorSvc != nil {
 				mirrorSvc.OnCompleted = func(t *mirror.DownloadTask) {
-					if err := libSvc.RegisterDownload(t.RemotePath, t.LocalPath, t.Subject, t.DownloadedBytes, ""); err != nil {
+					if err := libSvc.RegisterDownload(t.RemotePath, t.LocalPath, t.Subject, t.DownloadedBytes, "", t.Tier); err != nil {
 						log.Printf("library: register download %s failed (%v)", t.RemotePath, err)
 					}
 				}

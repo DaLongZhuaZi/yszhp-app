@@ -211,6 +211,11 @@ export interface StorageInfo {
   previewCount: number;
   limitBytes: number;
   /**
+   * DbBytes is the database file size, or -1 when the path is unknown
+   * or the file cannot be statted (L1 in the storage page).
+   */
+  dbBytes: number;
+  /**
    * FreeBytes is the free space on the vault volume, or -1 when it
    * cannot be determined (e.g. Windows, where Statfs is unavailable).
    */
@@ -240,11 +245,20 @@ export const Mirror = {
   /**
    * Download enqueues a download of remotePath (e.g.
    * "中文类/复习资料/语言学概论知识梳理(期末重点).pdf", with or without a
-   * leading "/") and returns the new task id. Tier defaults to "offline"
-   * (M2 has no preview tier yet). The task starts as soon as a worker slot
-   * is free.
+   * leading "/") and returns the new task id. The file registers in the
+   * offline tier (L3, never auto-evicted) on completion. The task starts
+   * as soon as a worker slot is free.
    */
   download: bind<[string], string>("Mirror.Download", (remotePath: string) => [remotePath]),
+  /**
+   * DownloadPreview is Download for transient render artifacts (M5: the
+   * companion PDF an Office document previews through, plan L1). The
+   * transport, resume, retry and node fallback are identical; only the
+   * tier differs, so the file registers in the preview tier (L2,
+   * LRU-evictable) on completion and never appears in the offline
+   * library. Use it for files the user did not ask to keep.
+   */
+  downloadPreview: bind<[string], string>("Mirror.DownloadPreview", (remotePath: string) => [remotePath]),
   /** GetTask returns one task by id. */
   getTask: bind<[string], DownloadTask>("Mirror.GetTask", (taskID: string) => [taskID]),
   /**
@@ -270,6 +284,22 @@ export const Mirror = {
    */
   pause: bind<[string], void>("Mirror.Pause", (taskID: string) => [taskID]),
   /**
+   * PauseAll pauses every task that can still be paused (queued,
+   * running, failed): a running attempt is canceled with the .part file
+   * kept for resume, a queued/failed task is held (a pending retry timer
+   * is stopped). Completed/canceled tasks are untouched. It returns the
+   * number of tasks moved to paused.
+   *
+   * M5 storage-full handling (plan §5 "存储满——暂停队列并提示清理
+   * 缓存"): the storage page calls this when the vault volume's free
+   * space drops below the storage-full threshold (library's
+   * minFreeBytes, 100 MiB — the same threshold at which
+   * Library.RegisterDownload refuses new files). A task that completes
+   * between the list and its Pause is skipped, not counted and not an
+   * error, so PauseAll never reports a half-paused queue.
+   */
+  pauseAll: bind<[], number>("Mirror.PauseAll", () => []),
+  /**
    * Persistent reports whether tasks survive a restart (true when the
    * store is SQLite-backed, false for the memory fallback).
    */
@@ -279,18 +309,49 @@ export const Mirror = {
    * queued and completed tasks are a no-op; canceled tasks cannot resume.
    */
   resume: bind<[string], void>("Mirror.Resume", (taskID: string) => [taskID]),
+  /**
+   * SetPreferredNode reorders the node try-order so the named node is
+   * tried first by every download attempt started afterwards; attempts
+   * already running keep the order they started with. An unknown node
+   * id is rejected and the order is left unchanged. The choice itself
+   * is persisted by the caller (Preferences key mirror_node); main.ts
+   * re-applies the stored value at startup.
+   *
+   * The order is snapshotted under mu by downloadAttempt
+   * (transport.go), so a reorder racing a starting attempt can only
+   * pick one of the two orders, never a torn one.
+   */
+  setPreferredNode: bind<[string], void>("Mirror.SetPreferredNode", (node: string) => [node]),
 } as const;
 
 /** Service is the Library binding. */
 export const Library = {
   /**
+   * ClearPreviewCache deletes every preview-tier (L2) row and its disk
+   * file, and returns the bytes freed. Offline-tier (L3) rows, the FTS
+   * index and in-progress downloads (offline tier, .part files) are
+   * untouched. It is the "clear all of L2" operation behind the storage
+   * page's clear button; EnforceLimit only ever frees the over-limit
+   * part. A file already gone from disk still frees its accounted bytes
+   * when the row goes.
+   */
+  clearPreviewCache: bind<[], number>("Library.ClearPreviewCache", () => []),
+  /**
    * EnforceLimit evicts preview-tier (L2) rows, oldest access first,
    * deleting the disk file and the row, until preview bytes are within the
    * limit. Offline-tier (L3) rows are never evicted (plan §5 L3). It
-   * returns the bytes freed. M3 produces no preview-tier files, so this
-   * path is exercised by tests only until M4/M5 create previews.
+   * returns the bytes freed. Preview rows are produced by M5's companion
+   * PDF downloads (Mirror.DownloadPreview); with none present it frees 0.
    */
   enforceLimit: bind<[], number>("Library.EnforceLimit", () => []),
+  /**
+   * GetCachedFile returns the cached_files row for remotePath, in either
+   * tier ('offline' or 'preview'). Callers that need one tier check the
+   * returned row's Tier: the office viewer does this so a companion PDF
+   * previously downloaded as preview is not mistaken for an offline copy
+   * (and vice versa).
+   */
+  getCachedFile: bind<[string], CachedFile>("Library.GetCachedFile", (remotePath: string) => [remotePath]),
   /**
    * GetReadingProgress returns the stored progress, or ErrProgressNotFound
    * when the path has never been read.
@@ -298,7 +359,8 @@ export const Library = {
   getReadingProgress: bind<[string], ReadingProgress>("Library.GetReadingProgress", (remotePath: string) => [remotePath]),
   /**
    * GetStorageInfo returns offline/preview byte totals and row counts, the
-   * preview limit, and the vault volume's free space (-1 if unknown).
+   * preview limit, the database file size (-1 if unknown), and the vault
+   * volume's free space (-1 if unknown).
    */
   getStorageInfo: bind<[], StorageInfo>("Library.GetStorageInfo", () => []),
   /** IsFavorite mirrors Flutter watchIsFavorite (single-row existence). */
@@ -354,20 +416,32 @@ export const Library = {
   refreshFromDisk: bind<[], number>("Library.RefreshFromDisk", () => []),
   /**
    * RegisterDownload upserts a cached_files row for a completed download
-   * (tier fixed 'offline'). An empty fingerprint is computed from the
-   * local file's stat (size + mtime); when the file is not on disk the
-   * fingerprint stays empty and sizeBytes is stored as given. Re-registering
-   * clears remote_has_update: a fresh copy has no known remote update.
-   * When the vault volume has less than minFreeBytes free, ErrStorageFull
-   * is returned and nothing is written.
+   * in the given tier ('offline' or 'preview'; anything else is rejected).
+   * An empty fingerprint is computed from the local file's stat (size +
+   * mtime); when the file is not on disk the fingerprint stays empty and
+   * sizeBytes is stored as given. Re-registering clears
+   * remote_has_update: a fresh copy has no known remote update. When the
+   * vault volume has less than minFreeBytes free, ErrStorageFull is
+   * returned and nothing is written.
    */
-  registerDownload: bind<[string, string, string, number, string], void>("Library.RegisterDownload", (remotePath: string, localPath: string, subject: string, sizeBytes: number, fingerprint: string) => [remotePath, localPath, subject, sizeBytes, fingerprint]),
+  registerDownload: bind<[string, string, string, number, string, string], void>("Library.RegisterDownload", (remotePath: string, localPath: string, subject: string, sizeBytes: number, fingerprint: string, tier: string) => [remotePath, localPath, subject, sizeBytes, fingerprint, tier]),
   /**
    * SaveReadingProgress mirrors Flutter saveReadingProgress: in one
    * transaction, upsert reading_progress and sync lastPage/totalPages into
    * the matching recent_items row (if any).
    */
   saveReadingProgress: bind<[string, number, number], void>("Library.SaveReadingProgress", (remotePath: string, lastPage: number, totalPages: number) => [remotePath, lastPage, totalPages]),
+  /**
+   * SetLimitBytes sets the preview-tier (L2) byte limit. A non-positive
+   * value is rejected and the old limit is kept. When the new limit is
+   * smaller than the old one, one EnforceLimit pass runs immediately and
+   * the bytes it freed are returned (0 when the limit grew, stayed, or
+   * no preview file had to go). The setting itself is persisted by the
+   * caller (Preferences key l2_cache_limit_mb); this method only applies
+   * it to the running service — main.ts re-applies the stored value at
+   * startup, so the limit survives a restart.
+   */
+  setLimitBytes: bind<[number], number>("Library.SetLimitBytes", (n: number) => [n]),
   /**
    * ToggleFavorite mirrors Flutter toggleFavorite: deletes the row when
    * present (returns false), inserts it otherwise (returns true).

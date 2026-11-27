@@ -28,10 +28,9 @@
 // DEPENDENCIES (wired by the M4 coordinator):
 //   - the #/pdf route (worker A pdf.js page): L1 navigates to
 //     #/pdf?remote=<companion path>; router.ts/main.ts wire it.
-//   - Mirror.Download is offline-tier only in M2 (internal/mirror:
-//     Tier is hardcoded "offline"); the L1/L3/L4 downloads below
-//     therefore land in the offline library, not the preview tier.
-//     A preview-tier download needs a Mirror change (M4/M5).
+//   - Tiers (M5): L1 companion PDFs download via Mirror.DownloadPreview
+//     into the preview tier (L2, LRU-evictable); L3/L4 original-file
+//     downloads use Mirror.Download into the offline tier (L3).
 //
 // SHARE SEMANTICS (mygo v0.10.0, verified in the module source):
 // Library.OpenFile is mygo.Share, i.e. the Android ACTION_SEND
@@ -47,8 +46,8 @@ import { Catalog, Office, type FsItem } from "../mygo";
 import { catalogUrl, navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
-import { downloadFile, getTask, onDownloadProgress } from "../services/download";
-import { listOffline, openFile, recordRecentOpen } from "../services/library";
+import { downloadFile, downloadPreviewFile, getTask, onDownloadProgress } from "../services/download";
+import { getCachedFile, openFile, recordRecentOpen } from "../services/library";
 
 // Office extension set: same 14 extensions as Go office.IsOfficeDocument
 // (internal/office/office.go) and Flutter _officeExtensions
@@ -254,24 +253,29 @@ export function renderOfficeViewerPage(
     });
   };
 
-  // Download targetPath unless it is already in the offline library.
-  // >50MB asks first, with Flutter's wording (office_viewer_page.dart:
+  // Download targetPath unless it is already cached in the requested
+  // tier. >50MB asks first, with Flutter's wording (office_viewer_page.dart:
   // "文件「${name}」体积为 ${formatBytes(size)}，是否立即下载到本地？").
-  // NOTE: Mirror.Download is offline-tier only in M2, so this lands in
-  // the offline library even for a preview use (see file header).
+  // tier "preview" (M5) is for transient render artifacts (the L1
+  // companion PDF): they register in the L2 preview cache, never in the
+  // offline library. tier "offline" is the default for files the user
+  // asked to keep (L3/L4). A cached row of the other tier is NOT a hit:
+  // a preview copy must not stand in for an offline download, and an
+  // offline copy must not be silently returned for a preview request.
   const ensureDownloaded = async (
     targetPath: string,
     size: number,
     name: string,
     knownLocalPath?: string,
+    tier: "offline" | "preview" = "offline",
   ): Promise<string | null> => {
     if (knownLocalPath) return knownLocalPath;
     try {
-      const off = await listOffline("");
-      const hit = off.find((f) => f.remotePath === targetPath);
-      if (hit) return hit.localPath;
+      const hit = await getCachedFile(targetPath);
+      if (hit.tier === tier) return hit.localPath;
     } catch {
-      // Fall through to download; the enqueue below surfaces the error.
+      // No cached row (or lookup failed): fall through to download; the
+      // enqueue below surfaces the error.
     }
     if (size > LARGE_FILE_BYTES) {
       const ok = window.confirm(
@@ -281,7 +285,10 @@ export function renderOfficeViewerPage(
     }
     let taskId: string;
     try {
-      taskId = await downloadFile(targetPath);
+      taskId =
+        tier === "preview"
+          ? await downloadPreviewFile(targetPath)
+          : await downloadFile(targetPath);
     } catch (err) {
       if (alive) showToast(err instanceof Error ? err.message : "下载失败");
       return null;
@@ -389,7 +396,7 @@ export function renderOfficeViewerPage(
       actionButton(l1, "用 PDF 预览打开", () => {
         if (busy) return;
         setBusy(true);
-        void ensureDownloaded(companion, compSize, compName, companionLocal || undefined)
+        void ensureDownloaded(companion, compSize, compName, companionLocal || undefined, "preview")
           .then((local) => {
             if (!alive) return;
             if (local) navigate(`#/pdf?remote=${encodeURIComponent(companion)}`);

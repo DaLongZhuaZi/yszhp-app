@@ -104,6 +104,9 @@ type StorageInfo struct {
 	OfflineCount int   `json:"offlineCount"`
 	PreviewCount int   `json:"previewCount"`
 	LimitBytes   int64 `json:"limitBytes"`
+	// DbBytes is the database file size, or -1 when the path is unknown
+	// or the file cannot be statted (L1 in the storage page).
+	DbBytes int64 `json:"dbBytes"`
 	// FreeBytes is the free space on the vault volume, or -1 when it
 	// cannot be determined (e.g. Windows, where Statfs is unavailable).
 	FreeBytes int64 `json:"freeBytes"`
@@ -115,6 +118,9 @@ type Service struct {
 	mu         sync.Mutex
 	vaultDir   string
 	limitBytes int64
+	// dbPath is the database file path (WithDBPath), used only to report
+	// its size in GetStorageInfo; empty means unknown.
+	dbPath string
 	// share is the system share-sheet call (mygo.Share by default;
 	// replaceable in tests via withShare).
 	share func(mygo.ShareOptions) error
@@ -139,6 +145,12 @@ func WithLimitBytes(n int64) Option {
 		}
 		s.limitBytes = n
 	}
+}
+
+// WithDBPath records the database file path so GetStorageInfo can report
+// its size (L1 in the storage page). Without it DbBytes is -1.
+func WithDBPath(path string) Option {
+	return func(s *Service) { s.dbPath = path }
 }
 
 // NewService builds a Library service on db, normally obtained from a
@@ -249,18 +261,22 @@ func num(v any) int64 {
 }
 
 // RegisterDownload upserts a cached_files row for a completed download
-// (tier fixed 'offline'). An empty fingerprint is computed from the
-// local file's stat (size + mtime); when the file is not on disk the
-// fingerprint stays empty and sizeBytes is stored as given. Re-registering
-// clears remote_has_update: a fresh copy has no known remote update.
-// When the vault volume has less than minFreeBytes free, ErrStorageFull
-// is returned and nothing is written.
-func (s *Service) RegisterDownload(remotePath, localPath, subject string, sizeBytes int64, fingerprint string) error {
+// in the given tier ('offline' or 'preview'; anything else is rejected).
+// An empty fingerprint is computed from the local file's stat (size +
+// mtime); when the file is not on disk the fingerprint stays empty and
+// sizeBytes is stored as given. Re-registering clears
+// remote_has_update: a fresh copy has no known remote update. When the
+// vault volume has less than minFreeBytes free, ErrStorageFull is
+// returned and nothing is written.
+func (s *Service) RegisterDownload(remotePath, localPath, subject string, sizeBytes int64, fingerprint string, tier string) error {
 	if remotePath == "" {
 		return errors.New("library: empty remotePath")
 	}
 	if localPath == "" {
 		return errors.New("library: empty localPath")
+	}
+	if tier != TierOffline && tier != TierPreview {
+		return fmt.Errorf("library: unknown tier %q", tier)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -274,8 +290,29 @@ func (s *Service) RegisterDownload(remotePath, localPath, subject string, sizeBy
 		}
 	}
 	_, err := s.db.Execute(ctx(), upsertCachedFileSQL,
-		remotePath, localPath, TierOffline, subject, sizeBytes, fingerprint, nowMillis(), 0)
+		remotePath, localPath, tier, subject, sizeBytes, fingerprint, nowMillis(), 0)
 	return err
+}
+
+// ErrCachedFileNotFound is returned by GetCachedFile when no row exists
+// for the path, in either tier.
+var ErrCachedFileNotFound = errors.New("library: cached file not found")
+
+// GetCachedFile returns the cached_files row for remotePath, in either
+// tier ('offline' or 'preview'). Callers that need one tier check the
+// returned row's Tier: the office viewer does this so a companion PDF
+// previously downloaded as preview is not mistaken for an offline copy
+// (and vice versa).
+func (s *Service) GetCachedFile(remotePath string) (CachedFile, error) {
+	rows, err := s.db.Query(ctx(),
+		`SELECT `+cachedFileColumns+` FROM cached_files WHERE remote_path=?`, remotePath)
+	if err != nil {
+		return CachedFile{}, err
+	}
+	if len(rows.Values) == 0 {
+		return CachedFile{}, ErrCachedFileNotFound
+	}
+	return parseCachedFileRow(rows.Values[0])
 }
 
 // ListOffline returns tier='offline' rows, newest access first. An empty
@@ -592,11 +629,33 @@ func (s *Service) RefreshFromDisk() (int, error) {
 	return len(stmts), nil
 }
 
+// SetLimitBytes sets the preview-tier (L2) byte limit. A non-positive
+// value is rejected and the old limit is kept. When the new limit is
+// smaller than the old one, one EnforceLimit pass runs immediately and
+// the bytes it freed are returned (0 when the limit grew, stayed, or
+// no preview file had to go). The setting itself is persisted by the
+// caller (Preferences key l2_cache_limit_mb); this method only applies
+// it to the running service — main.ts re-applies the stored value at
+// startup, so the limit survives a restart.
+func (s *Service) SetLimitBytes(n int64) (int64, error) {
+	if n <= 0 {
+		return 0, fmt.Errorf("library: invalid limit %d bytes (must be > 0)", n)
+	}
+	s.mu.Lock()
+	shrink := n < s.limitBytes
+	s.limitBytes = n
+	s.mu.Unlock()
+	if !shrink {
+		return 0, nil
+	}
+	return s.EnforceLimit()
+}
+
 // EnforceLimit evicts preview-tier (L2) rows, oldest access first,
 // deleting the disk file and the row, until preview bytes are within the
 // limit. Offline-tier (L3) rows are never evicted (plan §5 L3). It
-// returns the bytes freed. M3 produces no preview-tier files, so this
-// path is exercised by tests only until M4/M5 create previews.
+// returns the bytes freed. Preview rows are produced by M5's companion
+// PDF downloads (Mirror.DownloadPreview); with none present it frees 0.
 func (s *Service) EnforceLimit() (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -643,15 +702,64 @@ func (s *Service) EnforceLimit() (int64, error) {
 	return freed, nil
 }
 
+// ClearPreviewCache deletes every preview-tier (L2) row and its disk
+// file, and returns the bytes freed. Offline-tier (L3) rows, the FTS
+// index and in-progress downloads (offline tier, .part files) are
+// untouched. It is the "clear all of L2" operation behind the storage
+// page's clear button; EnforceLimit only ever frees the over-limit
+// part. A file already gone from disk still frees its accounted bytes
+// when the row goes.
+func (s *Service) ClearPreviewCache() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx(),
+		`SELECT remote_path, local_path, size_bytes FROM cached_files WHERE tier='preview'`)
+	if err != nil {
+		return 0, err
+	}
+	var freed int64
+	stmts := make([]sqlite.Statement, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		path, localPath, size := str(r[0]), str(r[1]), num(r[2])
+		_ = os.Remove(localPath)
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  `DELETE FROM cached_files WHERE remote_path=?`,
+			Args: []any{path},
+		})
+		freed += size
+	}
+	if len(stmts) == 0 {
+		return 0, nil
+	}
+	if _, err := s.db.Transaction(ctx(), stmts); err != nil {
+		return 0, err
+	}
+	return freed, nil
+}
+
+// dbBytes returns the database file size, or -1 when the path is unknown
+// or the file cannot be statted.
+func (s *Service) dbBytes() int64 {
+	if s.dbPath == "" {
+		return -1
+	}
+	fi, err := os.Stat(s.dbPath)
+	if err != nil {
+		return -1
+	}
+	return fi.Size()
+}
+
 // GetStorageInfo returns offline/preview byte totals and row counts, the
-// preview limit, and the vault volume's free space (-1 if unknown).
+// preview limit, the database file size (-1 if unknown), and the vault
+// volume's free space (-1 if unknown).
 func (s *Service) GetStorageInfo() (StorageInfo, error) {
 	rows, err := s.db.Query(ctx(),
 		`SELECT tier, COALESCE(SUM(size_bytes),0), COUNT(*) FROM cached_files GROUP BY tier`)
 	if err != nil {
 		return StorageInfo{}, err
 	}
-	info := StorageInfo{LimitBytes: s.limitBytes, FreeBytes: s.freeBytes()}
+	info := StorageInfo{LimitBytes: s.limitBytes, FreeBytes: s.freeBytes(), DbBytes: s.dbBytes()}
 	for _, r := range rows.Values {
 		switch str(r[0]) {
 		case TierOffline:

@@ -49,14 +49,14 @@ func TestRegisterAndListOffline(t *testing.T) {
 	b := filepath.Join(vault, "xiandai.pdf")
 	writeFile(t, a, "aaa")
 	writeFile(t, b, "bbbb")
-	if err := svc.RegisterDownload("/数学类/高数.pdf", a, "数学类", 3, ""); err != nil {
+	if err := svc.RegisterDownload("/数学类/高数.pdf", a, "数学类", 3, "", TierOffline); err != nil {
 		t.Fatalf("RegisterDownload a: %v", err)
 	}
-	if err := svc.RegisterDownload("/数学类/线代.pdf", b, "数学类", 4, ""); err != nil {
+	if err := svc.RegisterDownload("/数学类/线代.pdf", b, "数学类", 4, "", TierOffline); err != nil {
 		t.Fatalf("RegisterDownload b: %v", err)
 	}
 	// Explicit fingerprint is stored verbatim.
-	if err := svc.RegisterDownload("/语文类/古文.pdf", filepath.Join(vault, "guwen.pdf"), "语文类", 9, "9||h"); err != nil {
+	if err := svc.RegisterDownload("/语文类/古文.pdf", filepath.Join(vault, "guwen.pdf"), "语文类", 9, "9||h", TierOffline); err != nil {
 		t.Fatalf("RegisterDownload c: %v", err)
 	}
 
@@ -102,7 +102,7 @@ func TestRegisterAndListOffline(t *testing.T) {
 	}
 
 	// Re-register updates the row (size + fingerprint) and clears the flag.
-	if err := svc.RegisterDownload("/数学类/高数.pdf", a, "数学类", 3, "new-fp"); err != nil {
+	if err := svc.RegisterDownload("/数学类/高数.pdf", a, "数学类", 3, "new-fp", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	math, _ = svc.ListOffline("数学类")
@@ -233,13 +233,13 @@ func TestMarkUpdatedOfflineFiles(t *testing.T) {
 	ctx := context.Background()
 	f := filepath.Join(vault, "a.pdf")
 	writeFile(t, f, "aaa")
-	if err := svc.RegisterDownload("/a.pdf", f, "", 3, "3|2026-01-01T00:00:00.000Z|"); err != nil {
+	if err := svc.RegisterDownload("/a.pdf", f, "", 3, "3|2026-01-01T00:00:00.000Z|", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	// A second offline row whose stored fingerprint is empty: never flagged.
 	g := filepath.Join(vault, "b.pdf")
 	writeFile(t, g, "bb")
-	if err := svc.RegisterDownload("/b.pdf", g, "", 2, ""); err != nil {
+	if err := svc.RegisterDownload("/b.pdf", g, "", 2, "", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	// Seed the index (fs_nodes) with the same fingerprint first.
@@ -284,7 +284,7 @@ func TestMarkUpdatedOfflineFiles(t *testing.T) {
 		t.Fatalf("MarkUpdated repeat = (%d, %v), want (0, nil)", n, err)
 	}
 	// Empty fingerprint on the fs_nodes side: untouched (unflag a fresh row).
-	if err := svc.RegisterDownload("/c.pdf", filepath.Join(vault, "c.pdf"), "", 1, "x-fp"); err != nil {
+	if err := svc.RegisterDownload("/c.pdf", filepath.Join(vault, "c.pdf"), "", 1, "x-fp", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertNodes(ctx, []store.FsNode{{Path: "/c.pdf", ParentPath: "/", Name: "c.pdf", Fingerprint: ""}}); err != nil {
@@ -343,7 +343,7 @@ func TestEnforceLimitLRU(t *testing.T) {
 	// One offline row (L3): must never be evicted, however large.
 	off := filepath.Join(vault, "off.pdf")
 	writeFile(t, off, "offline-bytes")
-	if err := svc.RegisterDownload("/off.pdf", off, "", 13, ""); err != nil {
+	if err := svc.RegisterDownload("/off.pdf", off, "", 13, "", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	// Preview rows do not come from RegisterDownload (tier is fixed
@@ -398,11 +398,102 @@ func TestEnforceLimitLRU(t *testing.T) {
 	}
 }
 
+func TestEnforceLimitKeepsOfflineFtsAndRunningDownload(t *testing.T) {
+	// Limit 0: EnforceLimit evicts EVERY preview row. (ClearPreviewCache
+	// is the explicit full-clear operation; this test still proves the
+	// eviction can only ever touch preview-tier rows and their files:
+	// offline rows, the FTS index and an in-progress download's .part
+	// file must all survive byte-for-byte.)
+	svc, st, vault := openTestService(t, WithLimitBytes(0))
+	ctx := context.Background()
+	// One offline row (L3): must never be evicted, however large.
+	off := filepath.Join(vault, "off.pdf")
+	writeFile(t, off, "offline-bytes")
+	if err := svc.RegisterDownload("/off.pdf", off, "", 13, "", TierOffline); err != nil {
+		t.Fatal(err)
+	}
+	// Two preview rows (L2), seeded directly.
+	for i, name := range []string{"p1.pdf", "p2.pdf"} {
+		p := filepath.Join(vault, name)
+		writeFile(t, p, "12345678")
+		_, err := st.DB().Execute(ctx,
+			`INSERT INTO cached_files(remote_path, local_path, tier, subject, size_bytes, fingerprint, last_accessed_at, remote_has_update)
+			 VALUES(?,?,?,?,?,?,?,?)`,
+			"/"+name, p, TierPreview, "", 8, "fp", int64(1000+i), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One FTS row (the search index must survive a cache clear).
+	// Name is 4 runes: trigram MATCH needs >= 3 runes ('高数' alone
+	// is 2 runes and returns 0 rows by design, M0.5).
+	if err := st.UpsertNodesWithFts(ctx, []store.FsNode{{
+		Path: "/数学类/高等数学.pdf", ParentPath: "/数学类", Name: "高等数学.pdf",
+		Subject: "数学类", PinyinFull: "gaodengshuxue", PinyinAbbr: "gdsx",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// A running offline download's .part file: it is NOT a cached_files
+	// row of any tier, so eviction must never see it. (Mirror.Download
+	// hardcodes tier "offline", so a running task is always offline-tier
+	// with a .part beside the future finished file.)
+	part := filepath.Join(vault, "downloading.pdf.part")
+	writeFile(t, part, "partial-bytes")
+	ftsCount := func() int {
+		t.Helper()
+		rows, err := st.DB().Query(ctx, `SELECT COUNT(*) FROM fs_nodes_fts`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows.Values) == 0 {
+			t.Fatal("fts count query returned no rows")
+		}
+		return int(num(rows.Values[0][0]))
+	}
+	if got := ftsCount(); got != 1 {
+		t.Fatalf("fts rows before clear = %d, want 1", got)
+	}
+
+	freed, err := svc.EnforceLimit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed != 16 {
+		t.Fatalf("freed = %d, want 16 (both preview rows)", freed)
+	}
+	for _, name := range []string{"p1.pdf", "p2.pdf"} {
+		if _, err := os.Stat(filepath.Join(vault, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s still on disk after eviction", name)
+		}
+	}
+	if _, err := os.Stat(off); err != nil {
+		t.Fatalf("offline file was evicted: %v", err)
+	}
+	if rows, _ := svc.ListOffline(""); len(rows) != 1 || rows[0].RemotePath != "/off.pdf" {
+		t.Fatalf("offline rows after clear = %v, want [/off.pdf]", rows)
+	}
+	if got := ftsCount(); got != 1 {
+		t.Fatalf("fts rows after clear = %d, want 1", got)
+	}
+	rows, err := st.DB().Query(ctx, `SELECT path FROM fs_nodes_fts WHERE fs_nodes_fts MATCH '高等数学'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows.Values) != 1 {
+		t.Fatalf("fts MATCH '高等数学' = %d rows, want 1", len(rows.Values))
+	}
+	// The in-progress download is untouched: .part bytes intact, and
+	// no row was created or altered for it.
+	if data, err := os.ReadFile(part); err != nil || string(data) != "partial-bytes" {
+		t.Fatalf(".part after clear = %q, %v, want partial-bytes, nil", data, err)
+	}
+}
+
 func TestRefreshFromDisk(t *testing.T) {
 	svc, _, vault := openTestService(t)
 	f := filepath.Join(vault, "a.pdf")
 	writeFile(t, f, "aaa")
-	if err := svc.RegisterDownload("/a.pdf", f, "", 3, ""); err != nil {
+	if err := svc.RegisterDownload("/a.pdf", f, "", 3, "", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	// No change: 0 rows.
@@ -440,7 +531,7 @@ func TestGetStorageInfo(t *testing.T) {
 	svc, _, vault := openTestService(t)
 	a := filepath.Join(vault, "a.pdf")
 	writeFile(t, a, "aaaa")
-	if err := svc.RegisterDownload("/a.pdf", a, "数学类", 4, ""); err != nil {
+	if err := svc.RegisterDownload("/a.pdf", a, "数学类", 4, "", TierOffline); err != nil {
 		t.Fatal(err)
 	}
 	info, err := svc.GetStorageInfo()
@@ -464,5 +555,214 @@ func TestGetStorageInfo(t *testing.T) {
 func TestNewServiceNilDB(t *testing.T) {
 	if _, err := NewService(nil); err == nil {
 		t.Fatal("NewService(nil) returned nil error")
+	}
+}
+
+func TestSetLimitBytes(t *testing.T) {
+	svc, st, vault := openTestService(t, WithLimitBytes(10))
+	ctx := context.Background()
+	// 3 preview rows x 8 bytes, oldest access first (same seeding as
+	// TestEnforceLimitLRU: M3 has no preview producer yet).
+	for i, name := range []string{"p1.pdf", "p2.pdf", "p3.pdf"} {
+		p := filepath.Join(vault, name)
+		writeFile(t, p, "12345678")
+		_, err := st.DB().Execute(ctx,
+			`INSERT INTO cached_files(remote_path, local_path, tier, subject, size_bytes, fingerprint, last_accessed_at, remote_has_update)
+			 VALUES(?,?,?,?,?,?,?,?)`,
+			"/"+name, p, TierPreview, "", 8, "fp", int64(1000+i), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	limit := func() int64 {
+		t.Helper()
+		info, err := svc.GetStorageInfo()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.LimitBytes
+	}
+	// Grow 10 -> 16: no eviction, returns 0.
+	if freed, err := svc.SetLimitBytes(16); err != nil || freed != 0 {
+		t.Fatalf("SetLimitBytes(16) = (%d, %v), want (0, nil)", freed, err)
+	}
+	if limit() != 16 {
+		t.Fatalf("limit after grow = %d, want 16", limit())
+	}
+	// Shrink 16 -> 8: preview total 24 must drop to <= 8, oldest first.
+	if freed, err := svc.SetLimitBytes(8); err != nil || freed != 16 {
+		t.Fatalf("SetLimitBytes(8) = (%d, %v), want (16, nil)", freed, err)
+	}
+	if _, err := os.Stat(filepath.Join(vault, "p1.pdf")); !os.IsNotExist(err) {
+		t.Fatal("p1.pdf still on disk after shrink-eviction")
+	}
+	if _, err := os.Stat(filepath.Join(vault, "p2.pdf")); !os.IsNotExist(err) {
+		t.Fatal("p2.pdf still on disk after shrink-eviction")
+	}
+	if _, err := os.Stat(filepath.Join(vault, "p3.pdf")); err != nil {
+		t.Fatalf("newest preview p3.pdf was evicted: %v", err)
+	}
+	if info, _ := svc.GetStorageInfo(); info.LimitBytes != 8 || info.PreviewBytes != 8 {
+		t.Fatalf("info after shrink = %+v, want limit 8 / preview 8", info)
+	}
+	// Same value: no-op.
+	if freed, err := svc.SetLimitBytes(8); err != nil || freed != 0 {
+		t.Fatalf("SetLimitBytes(8) again = (%d, %v), want (0, nil)", freed, err)
+	}
+	// Illegal values: rejected, limit stays 8.
+	for _, bad := range []int64{0, -1, -1 << 20} {
+		if freed, err := svc.SetLimitBytes(bad); err == nil || freed != 0 {
+			t.Fatalf("SetLimitBytes(%d) = (%d, %v), want error + 0", bad, freed, err)
+		}
+	}
+	if limit() != 8 {
+		t.Fatalf("limit after illegal values = %d, want 8", limit())
+	}
+	// Shrink 8 -> 4: evicts the last preview row (8 bytes).
+	if freed, err := svc.SetLimitBytes(4); err != nil || freed != 8 {
+		t.Fatalf("SetLimitBytes(4) = (%d, %v), want (8, nil)", freed, err)
+	}
+	if info, _ := svc.GetStorageInfo(); info.PreviewBytes != 0 || info.PreviewCount != 0 {
+		t.Fatalf("preview after final shrink = %+v, want 0 / 0", info)
+	}
+}
+
+func TestRegisterDownloadPreviewTier(t *testing.T) {
+	svc, _, vault := openTestService(t)
+	p := filepath.Join(vault, "comp.pdf")
+	writeFile(t, p, "preview-bytes")
+	if err := svc.RegisterDownload("/中文类/comp.pdf", p, "中文类", 13, "", TierPreview); err != nil {
+		t.Fatalf("RegisterDownload preview: %v", err)
+	}
+	// Preview rows never appear in the offline library.
+	off, err := svc.ListOffline("")
+	if err != nil {
+		t.Fatalf("ListOffline: %v", err)
+	}
+	for _, f := range off {
+		if f.RemotePath == "/中文类/comp.pdf" {
+			t.Fatalf("preview row listed as offline: %+v", f)
+		}
+	}
+	// ...but the tier-aware lookup finds it, with its tier.
+	got, err := svc.GetCachedFile("/中文类/comp.pdf")
+	if err != nil {
+		t.Fatalf("GetCachedFile: %v", err)
+	}
+	if got.Tier != TierPreview {
+		t.Errorf("Tier = %q, want %q", got.Tier, TierPreview)
+	}
+	if got.LocalPath != p {
+		t.Errorf("LocalPath = %q, want %q", got.LocalPath, p)
+	}
+	// Unknown tier is rejected.
+	if err := svc.RegisterDownload("/中文类/bad.pdf", p, "中文类", 1, "", "bogus"); err == nil {
+		t.Errorf("RegisterDownload bogus tier: got nil error")
+	}
+	// Missing path is not found.
+	if _, err := svc.GetCachedFile("/中文类/nope.pdf"); err != ErrCachedFileNotFound {
+		t.Errorf("GetCachedFile missing: err = %v, want ErrCachedFileNotFound", err)
+	}
+}
+
+func TestClearPreviewCache(t *testing.T) {
+	svc, st, vault := openTestService(t)
+	ctx := context.Background()
+	// Two preview files + one offline file, registered through the real
+	// path (RegisterDownload with a tier).
+	p1 := filepath.Join(vault, "p1.pdf")
+	p2 := filepath.Join(vault, "p2.pdf")
+	off := filepath.Join(vault, "off.pdf")
+	writeFile(t, p1, "12345678")
+	writeFile(t, p2, "12345678")
+	writeFile(t, off, "offline-bytes")
+	if err := svc.RegisterDownload("/p1.pdf", p1, "", 8, "", TierPreview); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterDownload("/p2.pdf", p2, "", 8, "", TierPreview); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterDownload("/off.pdf", off, "", 13, "", TierOffline); err != nil {
+		t.Fatal(err)
+	}
+	// One FTS row (the search index must survive a cache clear).
+	if err := st.UpsertNodesWithFts(ctx, []store.FsNode{{
+		Path: "/数学类/高等数学.pdf", ParentPath: "/数学类", Name: "高等数学.pdf",
+		Subject: "数学类", PinyinFull: "gaodengshuxue", PinyinAbbr: "gdsx",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// A running download's .part file: not a cached_files row of any
+	// tier, so the clear must never see it.
+	part := filepath.Join(vault, "downloading.pdf.part")
+	writeFile(t, part, "partial-bytes")
+
+	freed, err := svc.ClearPreviewCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed != 16 {
+		t.Fatalf("freed = %d, want 16 (both preview rows)", freed)
+	}
+	for _, name := range []string{"p1.pdf", "p2.pdf"} {
+		if _, err := os.Stat(filepath.Join(vault, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s still on disk after clear", name)
+		}
+	}
+	if _, err := svc.GetCachedFile("/p1.pdf"); err != ErrCachedFileNotFound {
+		t.Fatalf("preview row /p1.pdf survived the clear: err = %v", err)
+	}
+	if _, err := os.Stat(off); err != nil {
+		t.Fatalf("offline file was cleared: %v", err)
+	}
+	if _, err := svc.GetCachedFile("/off.pdf"); err != nil {
+		t.Fatalf("offline row was cleared: %v", err)
+	}
+	rows, err := st.DB().Query(ctx, `SELECT COUNT(*) FROM fs_nodes_fts`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows.Values) == 0 || int(num(rows.Values[0][0])) != 1 {
+		t.Fatalf("fts rows after clear = %v, want 1", rows.Values)
+	}
+	if _, err := os.Stat(part); err != nil {
+		t.Fatalf(".part file was cleared: %v", err)
+	}
+	// Second call: nothing left to clear.
+	if freed, _ := svc.ClearPreviewCache(); freed != 0 {
+		t.Fatalf("second ClearPreviewCache freed %d, want 0", freed)
+	}
+}
+
+func TestGetStorageInfoDbBytes(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "t.sqlite")
+	st, err := store.OpenSQLiteStore(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc, err := NewService(st.DB(), WithDBPath(dbPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := svc.GetStorageInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.DbBytes <= 0 {
+		t.Errorf("DbBytes = %d, want > 0", info.DbBytes)
+	}
+	// Without WithDBPath the size is unknown.
+	svc2, err := NewService(st.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	info2, err := svc2.GetStorageInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info2.DbBytes != -1 {
+		t.Errorf("DbBytes without path = %d, want -1", info2.DbBytes)
 	}
 }

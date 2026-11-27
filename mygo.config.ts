@@ -5,10 +5,10 @@ export default defineConfig({
   // 正式包名（2026-11-28 02:07 用户定，旧名已作废，见 docs/m1-checklist.md）。
   identifier: "com.dalongzhuazi.yszhp",
   // 版本从 0.0.1 起，严格 semver；versionCode 从 1 起，随版本递增。
-  version: "0.0.5",
+  version: "0.0.6",
   android: {
     // 显式写死，不依赖 version 的隐式推导（0.0.1 本就推导出 1）。
-    versionCode: 5,
+    versionCode: 6,
     // M1 不落地签名：不配 keystore/keyAlias，沿用 debug 签名构建。
     // Release 签名方案（keystore 生成与备份）在 M6b 前另行裁决。
   },

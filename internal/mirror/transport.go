@@ -32,7 +32,9 @@ func (s *Service) downloadAttempt(t *DownloadTask) error {
 	defer cancel()
 
 	var lastErr error
-	for _, node := range s.nodes {
+	// Snapshot the node order: SetPreferredNode may reorder it while
+	// an attempt is starting; the attempt keeps one consistent order.
+	for _, node := range s.nodeOrder() {
 		err := s.tryNode(ctx, t, node)
 		switch {
 		case err == nil:

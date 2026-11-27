@@ -31,6 +31,15 @@ export function listOffline(subject: string): Promise<CachedFile[]> {
   return Library.listOffline(subject);
 }
 
+/**
+ * The cached_files row for remotePath, in either tier. Rejects with
+ * ErrCachedFileNotFound when there is no row. Callers that need one
+ * tier check the returned row's `tier` field.
+ */
+export function getCachedFile(remotePath: string): Promise<CachedFile> {
+  return Library.getCachedFile(remotePath);
+}
+
 export function listRecent(limit: number): Promise<RecentItem[]> {
   return Library.listRecent(limit);
 }
@@ -96,6 +105,16 @@ export function refreshFromDisk(): Promise<number> {
 /** Enforce the storage limit (LRU eviction); resolves to bytes freed. */
 export function enforceLimit(): Promise<number> {
   return Library.enforceLimit();
+}
+
+/**
+ * Delete every preview-tier (L2) row and its disk file; resolves to
+ * bytes freed. Offline-tier (L3) rows, the FTS index and in-progress
+ * downloads are untouched. This is the storage page's "clear all of
+ * L2" operation; enforceLimit only ever frees the over-limit part.
+ */
+export function clearPreviewCache(): Promise<number> {
+  return Library.clearPreviewCache();
 }
 
 export function getStorageInfo(): Promise<StorageInfo> {

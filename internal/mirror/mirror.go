@@ -345,10 +345,24 @@ func (s *Service) ensureReconciled() {
 
 // Download enqueues a download of remotePath (e.g.
 // "中文类/复习资料/语言学概论知识梳理(期末重点).pdf", with or without a
-// leading "/") and returns the new task id. Tier defaults to "offline"
-// (M2 has no preview tier yet). The task starts as soon as a worker slot
-// is free.
+// leading "/") and returns the new task id. The file registers in the
+// offline tier (L3, never auto-evicted) on completion. The task starts
+// as soon as a worker slot is free.
 func (s *Service) Download(remotePath string) (string, error) {
+	return s.download(remotePath, "offline")
+}
+
+// DownloadPreview is Download for transient render artifacts (M5: the
+// companion PDF an Office document previews through, plan L1). The
+// transport, resume, retry and node fallback are identical; only the
+// tier differs, so the file registers in the preview tier (L2,
+// LRU-evictable) on completion and never appears in the offline
+// library. Use it for files the user did not ask to keep.
+func (s *Service) DownloadPreview(remotePath string) (string, error) {
+	return s.download(remotePath, "preview")
+}
+
+func (s *Service) download(remotePath, tier string) (string, error) {
 	s.ensureReconciled()
 	path, err := normalizeRemotePath(remotePath)
 	if err != nil {
@@ -360,7 +374,7 @@ func (s *Service) Download(remotePath string) (string, error) {
 		RemotePath: path,
 		FileName:   filepath.Base(filepath.FromSlash(path)),
 		Subject:    subjectOf(path),
-		Tier:       "offline",
+		Tier:       tier,
 		Status:     StatusQueued,
 		Priority:   1,
 		CreatedAt:  now,
@@ -413,6 +427,46 @@ func (s *Service) Pause(taskID string) error {
 	t.Status = StatusPaused
 	t.UpdatedAt = time.Now().UnixMilli()
 	return s.tasks.Update(context.Background(), &t)
+}
+
+// PauseAll pauses every task that can still be paused (queued,
+// running, failed): a running attempt is canceled with the .part file
+// kept for resume, a queued/failed task is held (a pending retry timer
+// is stopped). Completed/canceled tasks are untouched. It returns the
+// number of tasks moved to paused.
+//
+// M5 storage-full handling (plan §5 "存储满——暂停队列并提示清理
+// 缓存"): the storage page calls this when the vault volume's free
+// space drops below the storage-full threshold (library's
+// minFreeBytes, 100 MiB — the same threshold at which
+// Library.RegisterDownload refuses new files). A task that completes
+// between the list and its Pause is skipped, not counted and not an
+// error, so PauseAll never reports a half-paused queue.
+func (s *Service) PauseAll() (int, error) {
+	s.ensureReconciled()
+	tasks, err := s.tasks.List(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	paused := 0
+	for _, t := range tasks {
+		switch t.Status {
+		case StatusQueued, StatusRunning, StatusFailed:
+		default:
+			continue
+		}
+		if err := s.Pause(t.ID); err != nil {
+			// Raced with completion/cancel: re-read; a terminal or
+			// already-paused row is a skip, anything else is real.
+			cur, getErr := s.tasks.Get(context.Background(), t.ID)
+			if getErr == nil && (cur.Status == StatusCompleted || cur.Status == StatusCanceled || cur.Status == StatusPaused) {
+				continue
+			}
+			return paused, err
+		}
+		paused++
+	}
+	return paused, nil
 }
 
 // Resume re-queues a paused or failed task (retry count reset). Running,

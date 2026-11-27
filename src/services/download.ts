@@ -41,8 +41,29 @@ export function downloadFile(remotePath: string): Promise<string> {
   return Mirror.download(remotePath);
 }
 
+/**
+ * Enqueue a preview-tier download (M5): transient render artifacts such
+ * as companion PDFs. Same transport as downloadFile; registers in the
+ * preview tier (L2, LRU-evictable) on completion, never in the offline
+ * library. Use it for files the user did not ask to keep.
+ */
+export function downloadPreviewFile(remotePath: string): Promise<string> {
+  return Mirror.downloadPreview(remotePath);
+}
+
 export function pauseTask(taskId: string): Promise<void> {
   return Mirror.pause(taskId);
+}
+
+/**
+ * Pause every pausable task (queued/running/failed); resolves to the
+ * number of tasks moved to paused. M5 storage-full handling: the
+ * storage page calls this when the vault volume is below the
+ * storage-full threshold; completed/canceled tasks are untouched and
+ * paused tasks stay resumable.
+ */
+export function pauseAllTasks(): Promise<number> {
+  return Mirror.pauseAll();
 }
 
 export function resumeTask(taskId: string): Promise<void> {

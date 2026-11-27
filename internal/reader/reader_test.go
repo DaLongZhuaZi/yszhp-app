@@ -225,7 +225,7 @@ func TestPrepare(t *testing.T) {
 	// it) and the file is on disk.
 	local := filepath.Join(vault, "gaoshu.pdf")
 	writeFile(t, local, "pdf-bytes-here")
-	if err := libSvc.RegisterDownload("/数学类/高数.pdf", local, "数学类", 0, ""); err != nil {
+	if err := libSvc.RegisterDownload("/数学类/高数.pdf", local, "数学类", 0, "", library.TierOffline); err != nil {
 		t.Fatalf("RegisterDownload: %v", err)
 	}
 	pf, err := svc.Prepare("/数学类/高数.pdf")
@@ -270,7 +270,7 @@ func TestPrepare(t *testing.T) {
 	// disk (registered with an explicit fingerprint so RegisterDownload
 	// does not need the file to exist).
 	gone := filepath.Join(vault, "gone.pdf")
-	if err := libSvc.RegisterDownload("/数学类/线代.pdf", gone, "数学类", 9, "9||h"); err != nil {
+	if err := libSvc.RegisterDownload("/数学类/线代.pdf", gone, "数学类", 9, "9||h", library.TierOffline); err != nil {
 		t.Fatalf("RegisterDownload gone: %v", err)
 	}
 	pf, err = svc.Prepare("/数学类/线代.pdf")

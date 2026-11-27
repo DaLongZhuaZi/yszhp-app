@@ -168,6 +168,32 @@ func TestDownloadFull200(t *testing.T) {
 	}
 }
 
+func TestDownloadPreviewTier(t *testing.T) {
+	content := []byte("companion pdf bytes")
+	srv := fullFileServer(t, content, `"v1"`)
+	defer srv.Close()
+	svc, _ := newTestService(t, srv)
+
+	id, err := svc.DownloadPreview("中文类/复习资料/comp.pdf")
+	if err != nil {
+		t.Fatalf("DownloadPreview: %v", err)
+	}
+	task := waitTaskStatus(t, svc, id, StatusCompleted)
+	if task.Tier != "preview" {
+		t.Errorf("task Tier = %q, want %q", task.Tier, "preview")
+	}
+	data, err := os.ReadFile(task.LocalPath)
+	if err != nil {
+		t.Fatalf("read finished file: %v", err)
+	}
+	if string(data) != string(content) {
+		t.Errorf("finished file = %q, want %q", data, content)
+	}
+	if _, err := os.Stat(task.PartPath); !os.IsNotExist(err) {
+		t.Errorf(".part still exists after completion")
+	}
+}
+
 func TestResume206(t *testing.T) {
 	content := []byte("0123456789")
 	srv := fullFileServer(t, content, `"v1"`)
@@ -607,6 +633,124 @@ func TestPauseResume(t *testing.T) {
 	}
 	if string(data) != string(content) {
 		t.Errorf("resumed file differs from source (%d vs %d bytes)", len(data), len(content))
+	}
+}
+
+func TestPauseAllQueued(t *testing.T) {
+	srv := fullFileServer(t, []byte("x"), "")
+	defer srv.Close()
+	// MaxConcurrent 0: no worker slot ever opens, so every Download
+	// stays queued — the queue PauseAll must drain.
+	svc, _ := newTestService(t, srv, WithMaxConcurrent(0))
+	ids := make([]string, 0, 3)
+	for _, p := range []string{"a/one.bin", "a/two.bin", "a/three.bin"} {
+		id, err := svc.Download(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	n, err := svc.PauseAll()
+	if err != nil {
+		t.Fatalf("PauseAll: %v", err)
+	}
+	if n != 3 {
+		t.Fatalf("PauseAll = %d, want 3", n)
+	}
+	for _, id := range ids {
+		task, err := svc.GetTask(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.Status != StatusPaused {
+			t.Fatalf("task %s status = %q, want paused", id, task.Status)
+		}
+	}
+	// Second call: nothing left pausable.
+	if n, err := svc.PauseAll(); err != nil || n != 0 {
+		t.Fatalf("PauseAll again = (%d, %v), want (0, nil)", n, err)
+	}
+	// Paused tasks are still resumable (queued again, not stranded).
+	if err := svc.Resume(ids[0]); err != nil {
+		t.Fatalf("Resume after PauseAll: %v", err)
+	}
+	task, _ := svc.GetTask(ids[0])
+	if task.Status != StatusQueued {
+		t.Fatalf("resumed task status = %q, want queued", task.Status)
+	}
+}
+
+func TestPauseAllRunningMixed(t *testing.T) {
+	content := make([]byte, 10*1024)
+	for i := range content {
+		content[i] = byte(i % 251)
+	}
+	srv := slowServer(t, content, 1024, 50)
+	defer srv.Close()
+	svc, _ := newTestService(t, srv)
+
+	// One task completes first (fast content on the slow server still
+	// finishes: 10 chunks x 50ms); the second is caught mid-flight.
+	doneID, err := svc.Download("slow/done.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskStatus(t, svc, doneID, StatusCompleted)
+	runID, err := svc.Download("slow/run.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "partial progress", func() bool {
+		task, err := svc.GetTask(runID)
+		return err == nil && task.DownloadedBytes > 0
+	})
+	// A canceled task must not be counted either: enqueue a third and
+	// cancel it while queued... with a free slot it starts running, so
+	// cancel it after it starts and wait for canceled.
+	cancelID, err := svc.Download("slow/cancel.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Cancel(cancelID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	waitTaskStatus(t, svc, cancelID, StatusCanceled)
+
+	n, err := svc.PauseAll()
+	if err != nil {
+		t.Fatalf("PauseAll: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("PauseAll = %d, want 1 (only the running task)", n)
+	}
+	done, _ := svc.GetTask(doneID)
+	if done.Status != StatusCompleted {
+		t.Fatalf("completed task status = %q, want completed", done.Status)
+	}
+	canceled, _ := svc.GetTask(cancelID)
+	if canceled.Status != StatusCanceled {
+		t.Fatalf("canceled task status = %q, want canceled", canceled.Status)
+	}
+	run := waitTaskStatus(t, svc, runID, StatusPaused)
+	if run.DownloadedBytes == 0 {
+		t.Fatal("paused running task has 0 bytes downloaded")
+	}
+	// The .part file survives the pause, byte-identical to the row, so
+	// the task can resume instead of restarting.
+	part, err := os.Stat(run.PartPath)
+	if err != nil || part.Size() != run.DownloadedBytes {
+		t.Fatalf(".part size = %v, task downloaded = %d", part, run.DownloadedBytes)
+	}
+	if err := svc.Resume(runID); err != nil {
+		t.Fatalf("Resume after PauseAll: %v", err)
+	}
+	task := waitTaskStatus(t, svc, runID, StatusCompleted)
+	data, err := os.ReadFile(task.LocalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(content) {
+		t.Fatalf("resumed file differs from source (%d vs %d bytes)", len(data), len(content))
 	}
 }
 
