@@ -13,7 +13,7 @@
 // a toast. No fake open.
 import { Catalog, Harness, type FsItem } from "../platform/bridge";
 import { catalogUrl, navigate, officeUrl, pdfUrl } from "../router";
-import { isOfficeDocument } from "./office-viewer";
+import { isOfficeDocument } from "../services/office-type";
 import { createFileRow, formatSize, formatDate } from "../components/file-row";
 import { showToast } from "../components/toast";
 import { showLoginDialog } from "../components/login-dialog";

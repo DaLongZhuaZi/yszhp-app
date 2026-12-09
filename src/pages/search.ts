@@ -10,7 +10,7 @@
 // only, M0.5 verified); see internal/system/preferences.go.
 import { Search, System, type SearchResultItem } from "../platform/bridge";
 import { catalogUrl, navigate, officeUrl, pdfUrl, replaceHash, searchUrl } from "../router";
-import { isOfficeDocument } from "./office-viewer";
+import { isOfficeDocument } from "../services/office-type";
 import { createFileRow, formatSize } from "../components/file-row";
 import { createSearchBox } from "../components/search-box";
 import { showToast } from "../components/toast";
