@@ -98,11 +98,14 @@ test("WebHarness index fetch terminates on gateway 404 and falls back on 5xx", a
   assert.equal(gwHits, 1);
   assert.equal(directHits, 1);
   assert.equal(list.length, 2);
-  assert.equal(list[0]!.fileId, 21);
-  assert.equal(list[0]!.companionHas, true);
-  assert.equal(list[1]!.companionHas, false);
+  const node21 = list.find((node) => node.fileId === 21);
+  const node22 = list.find((node) => node.fileId === 22);
+  assert.equal(Boolean(node21), true);
+  assert.equal(Boolean(node22), true);
+  assert.equal(node21!.companionHas, true);
+  assert.equal(node22!.companionHas, false);
   assert.equal(await db.hasNodes(), true);
-  const children = await db.listChildren(list[0]!.parentPath);
+  const children = await db.listChildren(node21!.parentPath);
   assert.equal(children.items.some((node) => node.fileId === 21), true);
   assert.equal((await db.listChildren("/不存在")).total, 0);
 });

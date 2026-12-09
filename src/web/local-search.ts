@@ -1,5 +1,5 @@
 import type { FsNode, SearchResultItem } from "../mygo";
-import type { WebDB } from "./db";
+import { compareLocaleNames, type WebDB } from "./db";
 
 export interface SearchQuery {
   query: string;
@@ -13,7 +13,7 @@ function prepare(nodes: FsNode[]) {
     node,
     text: `${node.name} ${node.path} ${node.subject} ${node.pinyinFull} ${node.pinyinAbbr}`.toLowerCase(),
   })).sort((a, b) => Number(b.node.isDir) - Number(a.node.isDir) ||
-    a.node.path.length - b.node.path.length || a.node.name.localeCompare(b.node.name));
+    a.node.path.length - b.node.path.length || compareLocaleNames(a.node.name, b.node.name));
 }
 
 export class LocalSearch {

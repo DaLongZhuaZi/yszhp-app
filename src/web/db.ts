@@ -35,10 +35,14 @@ const ALL_STORES: { name: StoreName; keyPath: string }[] = [
   { name: "auth_tokens", keyPath: "key" },
 ];
 
+export function compareLocaleNames(a: string, b: string): number {
+  return a.localeCompare(b, "zh-CN");
+}
+
 function orderedNodes(nodes: Iterable<FsNode>) {
   return [...nodes]
     .sort((a, b) => Number(b.isDir) - Number(a.isDir) ||
-      a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
+      compareLocaleNames(a.name, b.name) || compareLocaleNames(a.path, b.path))
     .map((node, directoryRank) => ({ ...node, directoryRank }));
 }
 
