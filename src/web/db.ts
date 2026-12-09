@@ -216,21 +216,32 @@ export class WebDB {
     });
   }
 
-  async replaceNodes(nodes: FsNode[]): Promise<void> {
+  async replaceNodes(nodes: FsNode[], metadata: KVRecord[] = []): Promise<void> {
+    // 在开启写事务前校验整批数据。条目与版本一起提交，读者看不到中间状态。
+    const ordered = orderedNodes(nodes);
+    if (ordered.some((node) => !node.path) || new Set(ordered.map((node) => node.path)).size !== ordered.length) {
+      throw new Error("索引包含空路径或重复路径");
+    }
     const db = await this.openIDB();
     if (!db) {
-      const m = this.memStore("fs_nodes");
-      m.clear();
-      for (const n of nodes) m.set(n.path, n);
+      this.mem.set("fs_nodes", new Map(ordered.map((node) => [node.path, node])));
+      for (const entry of metadata) this.memStore("sync_meta").set(entry.key, entry);
       return;
     }
     return new Promise((resolve, reject) => {
-      const tx = db.transaction("fs_nodes", "readwrite");
-      const os = tx.objectStore("fs_nodes");
-      os.clear();
-      for (const n of orderedNodes(nodes)) os.put(n);
+      const stores = metadata.length ? ["fs_nodes", "sync_meta"] : ["fs_nodes"];
+      const tx = db.transaction(stores, "readwrite");
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("索引写入已回滚"));
+      try {
+        const os = tx.objectStore("fs_nodes");
+        os.clear();
+        for (const node of ordered) os.put(node);
+        for (const entry of metadata) tx.objectStore("sync_meta").put(entry);
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
     });
   }
 

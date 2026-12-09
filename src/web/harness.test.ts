@@ -284,3 +284,34 @@ test("目录每页最多 40 条且不混入同级目录的数据", async () => {
   assert.equal(third.items.length, 6);
   assert.equal((await service.listDirectory("/课程", 4, 40)).items.length, 0);
 });
+
+test("目录条件刷新命中 304 时不重写条目，坏快照保留原版本", async () => {
+  const db = new WebDB();
+  const url = "https://gw.test/index.json";
+  let calls = 0;
+  const good = {
+    format: "yszhp-mirror-index", version: 3, generated_at: "2026-12-10T01:30:00Z",
+    count: 1, total_bytes: 4, entries: [{
+      path: "课程/样本.pdf", parent: "课程", subject: "课程",
+      name: "样本.pdf", ext: "pdf", size: 4, mtime: 1796800000, is_dir: false,
+    }],
+  };
+  const harness = new WebHarness({ db, indexUrls: [url], gatewayIndexUrl: url,
+    fetchImpl: async (_url, init) => {
+      calls++;
+      if (calls === 1) return jsonResp(200, good, { ETag: '"v3"' });
+      assert.equal(new Headers(init?.headers).get("If-None-Match"), '"v3"');
+      if (calls === 2) return new Response(null, { status: 304 });
+      return jsonResp(200, { ...good, version: 4, count: 2, entries: [...good.entries, ...good.entries] });
+    },
+  });
+  await harness.refreshIndex();
+  const first = await db.get("fs_nodes", "/课程/样本.pdf");
+  await Promise.all([harness.refreshIndex(), harness.refreshIndex()]);
+  assert.equal(calls, 2);
+  assert.equal(await db.get("fs_nodes", "/课程/样本.pdf"), first);
+  await assert.rejects(() => harness.refreshIndex(), /重复路径/);
+  assert.equal((await db.get<{value: string}>("sync_meta", "index_version"))?.value, "3");
+  assert.equal((await db.get<{value: string}>("sync_meta", "index_etag"))?.value, '"v3"');
+  assert.equal((await db.listChildren("/课程")).total, 1);
+});

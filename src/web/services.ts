@@ -150,14 +150,14 @@ export class WebServices {
         const normalized = this.normalizePath(path);
         let result = await this.db.listChildren(normalized, page, perPage);
         if (result.total === 0 && !(await this.db.hasNodes())) {
-          await this.harness.syncIndex(false);
+          await this.harness.refreshIndex();
           result = await this.db.listChildren(normalized, page, perPage);
         }
         return { items: result.items.map((n) => this.toFsItem(n, normalized)),
           total: result.total, readme: "", header: "" };
       },
       refreshDirectory: async (path: string, page: number, perPage: number): Promise<ListResult> => {
-        await this.harness.syncIndex(true);
+        await this.harness.refreshIndex();
         return this.catalogBinding().listDirectory(path, page, perPage);
       },
       searchRemote: async (): Promise<FsItem[]> => {
