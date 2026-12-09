@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,10 +57,14 @@ const MaxVersion = 1_000_000
 // index currently in the local store.
 const SyncMetaKey = "index_generated_at"
 
+// SyncVersionKey holds the ingested snapshot version alongside SyncMetaKey.
+const SyncVersionKey = "index_version"
+
+// DefaultGatewayURL is the unified gateway index URL tried first.
+const DefaultGatewayURL = "https://api.superterra.online:7443/index.json"
+
 // DefaultPrimaryURL / DefaultH1URL / DefaultUS1URL / DefaultSZ1URL
-// are the public index URLs on the four mirror nodes, in try order
-// (S1: dl → h1 → us1 → sz1). No auth is needed or sent for these
-// (they are outside /dl/).
+// are the direct mirror index fallback URLs in try order (dl → h1 → us1 → sz1).
 const DefaultPrimaryURL = "https://dl.superterra.online:7443/index.json"
 const DefaultH1URL = "https://h1.superterra.online:7443/index.json"
 const DefaultUS1URL = "https://us1.superterra.online:7443/index.json"
@@ -69,8 +74,9 @@ const DefaultSZ1URL = "https://sz1.superterra.online:7443/index.json"
 // kept for compatibility; new code uses DefaultUS1URL.
 const DefaultFallbackURL = DefaultUS1URL
 
-// DefaultURLs is the authoritative index fetch order.
-var DefaultURLs = []string{DefaultPrimaryURL, DefaultH1URL, DefaultUS1URL, DefaultSZ1URL}
+// DefaultURLs is the authoritative index fetch order: gateway first,
+// then direct fallback nodes.
+var DefaultURLs = []string{DefaultGatewayURL, DefaultPrimaryURL, DefaultH1URL, DefaultUS1URL, DefaultSZ1URL}
 
 // fetchTimeout is the per-node GET timeout (design §2: 30s).
 const fetchTimeout = 30 * time.Second
@@ -79,19 +85,29 @@ const fetchTimeout = 30 * time.Second
 // 64MB is a generous guard against a misbehaving endpoint).
 const maxIndexBytes = 64 << 20
 
-// Entry is one row of the index document. Path is relative, POSIX
-// '/'-separated, never URL-encoded; Parent is "" for top-level
-// directories; Subject is the first path segment; Ext is lowercase
-// without a dot; Size is 0 for directories; Mtime is Unix seconds.
+// CompanionInfo describes a server-generated companion PDF for Office files.
+type CompanionInfo struct {
+	Has        bool   `json:"has"`
+	SHA256     string `json:"sha256,omitempty"`
+	PublicPath string `json:"public_path,omitempty"`
+}
+
+// Entry is one row of the index document.
 type Entry struct {
-	Path    string `json:"path"`
-	Name    string `json:"name"`
-	Parent  string `json:"parent"`
-	Subject string `json:"subject"`
-	Ext     string `json:"ext"`
-	Size    int64  `json:"size"`
-	Mtime   int64  `json:"mtime"`
-	IsDir   bool   `json:"is_dir"`
+	Path       string         `json:"path"`
+	Name       string         `json:"name"`
+	Parent     string         `json:"parent"`
+	Subject    string         `json:"subject"`
+	Ext        string         `json:"ext"`
+	Size       int64          `json:"size"`
+	Mtime      int64          `json:"mtime"`
+	IsDir      bool           `json:"is_dir"`
+	FileID     int64          `json:"file_id,omitempty"`
+	Source     string         `json:"source,omitempty"`
+	Tags       []string       `json:"tags,omitempty"`
+	BlobSHA256 string         `json:"blob_sha256,omitempty"`
+	Title      string         `json:"title,omitempty"`
+	Companion  *CompanionInfo `json:"companion,omitempty"`
 }
 
 // Document is the whole index file.
@@ -109,6 +125,7 @@ type Service struct {
 	store      store.Store
 	httpClient *http.Client
 	urls       []string
+	gatewayURL string
 
 	mu          sync.Mutex
 	generatedAt string
@@ -124,6 +141,12 @@ type Option func(*Service)
 // httptest transport via a client).
 func WithHTTPClient(c *http.Client) Option {
 	return func(s *Service) { s.httpClient = c }
+}
+
+// WithGatewayURL marks which URL represents the unified gateway so
+// a 404 terminates immediately instead of falling back to direct nodes.
+func WithGatewayURL(u string) Option {
+	return func(s *Service) { s.gatewayURL = strings.TrimSpace(u) }
 }
 
 // WithURLs overrides the index URLs tried in order (tests). At least
@@ -144,6 +167,7 @@ func NewService(st store.Store, opts ...Option) *Service {
 		store:      st,
 		httpClient: &http.Client{Timeout: fetchTimeout},
 		urls:       append([]string(nil), DefaultURLs...),
+		gatewayURL: DefaultGatewayURL,
 	}
 	for _, o := range opts {
 		o(s)
@@ -185,17 +209,21 @@ func Validate(doc *Document) error {
 	return nil
 }
 
-// FetchIndex downloads the index document: each node URL in order,
-// falling through to the next on any failure (network, non-200, bad
-// JSON, failed validation). No X-App-Key or any other credential is
-// sent: the index is a public resource. All nodes failing returns the
-// last error; the local store is left untouched.
+var errGatewayNotFound = errors.New("index: gateway returned 404")
+
+// FetchIndex downloads the index document: gateway first, then direct
+// fallback nodes on transport error / timeout / 5xx (or other non-404
+// node failures). If the unified gateway returns HTTP 404, FetchIndex
+// terminates immediately without falling back to direct nodes.
 func (s *Service) FetchIndex(ctx context.Context) (*Document, error) {
 	var lastErr error
 	for i, url := range s.urls {
 		doc, err := s.fetchURL(ctx, url)
 		if err == nil {
 			return doc, nil
+		}
+		if errors.Is(err, errGatewayNotFound) {
+			return nil, fmt.Errorf("index: %s returned 404 (terminal): %w", url, err)
 		}
 		if i == 0 {
 			lastErr = fmt.Errorf("index: %s failed (%v)", url, err)
@@ -222,6 +250,9 @@ func (s *Service) fetchURL(ctx context.Context, url string) (*Document, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode == http.StatusNotFound && s.gatewayURL != "" && url == s.gatewayURL {
+			return nil, fmt.Errorf("%w: GET %s: HTTP 404", errGatewayNotFound, url)
+		}
 		return nil, fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
 	}
 	var doc Document
@@ -243,7 +274,7 @@ func (s *Service) IngestIndex(ctx context.Context, doc *Document) error {
 	if err := Validate(doc); err != nil {
 		return err
 	}
-	if skip, err := s.alreadyIngested(ctx, doc.GeneratedAt); err != nil {
+	if skip, err := s.alreadyIngested(ctx, doc.GeneratedAt, doc.Version); err != nil {
 		return err
 	} else if skip {
 		s.setStatus(doc.GeneratedAt, doc.Count, "")
@@ -257,11 +288,8 @@ func (s *Service) IngestIndex(ctx context.Context, doc *Document) error {
 		}
 		nodes = append(nodes, n)
 	}
-	// Companion PDFs are linked locally at ingest (index.json has no
-	// companion field): LinkCompanionPDFs computes fs_nodes
-	// .companion_pdf_path from same-directory PDFs before the rebuild
-	// writes the rows. Rows already stored are re-linked on the next
-	// rebuild; a skipped ingest (same generated_at) does not re-link.
+	// LinkCompanionPDFs computes local same-directory PDF matches for
+	// mirror files without an explicit companion object.
 	nodes = LinkCompanionPDFs(nodes)
 	if err := s.store.ReplaceAll(ctx, nodes); err != nil {
 		s.setLastError(err.Error())
@@ -271,14 +299,17 @@ func (s *Service) IngestIndex(ctx context.Context, doc *Document) error {
 		s.setLastError(err.Error())
 		return fmt.Errorf("index: record generated_at failed: %w", err)
 	}
+	if err := s.store.SetSyncMeta(ctx, SyncVersionKey, strconv.Itoa(doc.Version)); err != nil {
+		s.setLastError(err.Error())
+		return fmt.Errorf("index: record version failed: %w", err)
+	}
 	s.setStatus(doc.GeneratedAt, doc.Count, "")
 	return nil
 }
 
 // alreadyIngested reports whether the store already holds this
-// generated_at with a non-empty index. An empty local store always
-// rebuilds, even when generated_at matches (e.g. after a wipe).
-func (s *Service) alreadyIngested(ctx context.Context, generatedAt string) (bool, error) {
+// generated_at and version with a non-empty index.
+func (s *Service) alreadyIngested(ctx context.Context, generatedAt string, version int) (bool, error) {
 	if generatedAt == "" {
 		return false, nil
 	}
@@ -290,6 +321,16 @@ func (s *Service) alreadyIngested(ctx context.Context, generatedAt string) (bool
 		return false, err
 	}
 	if meta.Value != generatedAt {
+		return false, nil
+	}
+	verMeta, err := s.store.GetSyncMeta(ctx, SyncVersionKey)
+	if err != nil {
+		if errors.Is(err, store.ErrSyncMetaNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if verMeta.Value != strconv.Itoa(version) {
 		return false, nil
 	}
 	n, err := s.store.CountIndexedNodes(ctx)
@@ -406,7 +447,7 @@ func entryToNode(e Entry) (store.FsNode, error) {
 		source = subject + " " + e.Name
 	}
 	keys := search.BuildPinyinKeys(source)
-	return store.FsNode{
+	node := store.FsNode{
 		Path:        logical,
 		ParentPath:  parent,
 		Name:        e.Name,
@@ -418,5 +459,20 @@ func entryToNode(e Entry) (store.FsNode, error) {
 		Fingerprint: store.ComputeFingerprint(size, modified, ""),
 		PinyinFull:  keys.Full,
 		PinyinAbbr:  keys.Abbr,
-	}, nil
+		FileID:      e.FileID,
+		Source:      e.Source,
+		Tags:        append([]string(nil), e.Tags...),
+		BlobSHA256:  e.BlobSHA256,
+		Title:       e.Title,
+	}
+	if e.Companion != nil {
+		node.CompanionHas = e.Companion.Has
+		node.CompanionSHA256 = e.Companion.SHA256
+		node.CompanionPublicPath = e.Companion.PublicPath
+		if e.Companion.Has && e.Companion.PublicPath != "" {
+			cp := e.Companion.PublicPath
+			node.CompanionPDFPath = &cp
+		}
+	}
+	return node, nil
 }

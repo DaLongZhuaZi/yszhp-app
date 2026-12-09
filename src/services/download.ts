@@ -12,7 +12,7 @@
 // download-progress event (250ms throttled, live bar updates) and a 1s
 // ListTasks poll (authoritative status; a missed event can never strand
 // the UI).
-import { Mirror, events, type DownloadProgress, type DownloadTask } from "../mygo";
+import { Mirror, events, type DownloadProgress, type DownloadTask } from "../platform/bridge";
 
 export type { DownloadTask, DownloadProgress };
 

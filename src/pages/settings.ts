@@ -36,10 +36,11 @@
 // 可用）" with no invented token or expiry; an authenticated snapshot
 // (a pre-shutdown token still in the Keystore) shows its real
 // username and expiry instead.
-import { Auth, Library, Mirror, System } from "../mygo";
+import { Auth, Harness, Library, Mirror, System } from "../platform/bridge";
 import { navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
+import { stopNotificationPolling } from "../services/notifications";
 import {
   checkForUpdate,
   downloadUpdate,
@@ -60,8 +61,8 @@ export const DEFAULT_THEME: ThemeChoice = "system";
 export const L2_LIMIT_OPTIONS_MB = [500, 1024, 2048, 5120] as const;
 export const DEFAULT_L2_LIMIT_MB = 1024;
 
-export type MirrorNode = "dl" | "h1" | "us1";
-export const DEFAULT_MIRROR_NODE: MirrorNode = "dl";
+export type MirrorNode = "gateway" | "dl" | "h1" | "us1";
+export const DEFAULT_MIRROR_NODE: MirrorNode = "gateway";
 
 const MB = 1024 * 1024;
 
@@ -111,9 +112,9 @@ export async function applySavedSettings(): Promise<void> {
   }
   try {
     const node = await System.getSetting(MIRROR_NODE_KEY);
-    if (node === "dl" || node === "h1" || node === "us1") await Mirror.setPreferredNode(node);
+    if (node === "gateway" || node === "dl" || node === "h1" || node === "us1") await Mirror.setPreferredNode(node);
   } catch {
-    // Keep the dl-first default.
+    // Keep the gateway-first default.
   }
 }
 
@@ -244,6 +245,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   let node: MirrorNode = DEFAULT_MIRROR_NODE;
   const nodeGroup = createOptionGroup<MirrorNode>(
     [
+      { value: "gateway", label: "统一入口（默认）" },
       { value: "dl", label: "dl（华为）" },
       { value: "h1", label: "h1（华为）" },
       { value: "us1", label: "us1（美国 ECS）" },
@@ -391,12 +393,39 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   // ---- Account ----
   const accountSec = createSection(
     "用户",
-    "登录已不可用：主站已停服，无法登录或续期。以下只显示当前真实状态，不编造 token 或到期时间。",
+    "分站账号用于上传资料、分享链接、举报内容与云端收藏同步；浏览与下载免登录即可使用。",
   );
   const accountLine = document.createElement("p");
   accountLine.className = "settings-note";
-  accountLine.textContent = "未登录（主站已停服，登录不可用）";
-  accountSec.body.appendChild(accountLine);
+  accountLine.textContent = "未登录";
+  const accountBtns = document.createElement("div");
+  accountBtns.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;";
+  const accountLoginBtn = document.createElement("button");
+  accountLoginBtn.type = "button";
+  accountLoginBtn.className = "option-btn";
+  accountLoginBtn.textContent = "登录 / 注册";
+  accountLoginBtn.addEventListener("click", () => navigate("#/login"));
+  const accountUploadsBtn = document.createElement("button");
+  accountUploadsBtn.type = "button";
+  accountUploadsBtn.className = "option-btn";
+  accountUploadsBtn.textContent = "我的上传";
+  accountUploadsBtn.addEventListener("click", () => navigate("#/uploads"));
+  const accountLogoutBtn = document.createElement("button");
+  accountLogoutBtn.type = "button";
+  accountLogoutBtn.className = "option-btn";
+  accountLogoutBtn.textContent = "退出登录";
+  accountLogoutBtn.style.display = "none";
+  accountLogoutBtn.addEventListener("click", () => {
+    void Harness.logout()
+      .then(() => {
+        stopNotificationPolling();
+        showToast("已退出登录");
+        return loadAccount();
+      })
+      .catch(() => showToast("退出失败"));
+  });
+  accountBtns.append(accountLoginBtn, accountUploadsBtn, accountLogoutBtn);
+  accountSec.body.append(accountLine, accountBtns);
   el.appendChild(accountSec.section);
 
   // ---- Crawler warning (plan §5 settings_page) ----
@@ -462,17 +491,23 @@ export function renderSettingsPage(page: HTMLElement): () => void {
 
   async function loadAccount(): Promise<void> {
     try {
-      const st = await Auth.status();
+      const st = await Harness.getSession().catch(() => Auth.status());
       if (st.mode === "authenticated" && st.username) {
         const expiry = formatExpiry(st.expiresAtUnix);
         accountLine.textContent =
           `已登录 ${st.username}` +
-          (expiry ? `，JWT 到期 ${expiry}` : "，JWT 到期时间未知");
+          (expiry ? `，凭证到期 ${expiry}` : "");
+        accountLoginBtn.style.display = "none";
+        accountLogoutBtn.style.display = "";
       } else {
-        accountLine.textContent = "未登录（主站已停服，登录不可用）";
+        accountLine.textContent = "当前为访客状态（未登录）";
+        accountLoginBtn.style.display = "";
+        accountLogoutBtn.style.display = "none";
       }
     } catch {
-      accountLine.textContent = "未登录（主站已停服，登录不可用）";
+      accountLine.textContent = "当前为访客状态（未登录）";
+      accountLoginBtn.style.display = "";
+      accountLogoutBtn.style.display = "none";
     }
   }
 
@@ -491,7 +526,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
     }
     try {
       const raw = await System.getSetting(MIRROR_NODE_KEY);
-      node = raw === "dl" || raw === "h1" || raw === "us1" ? raw : DEFAULT_MIRROR_NODE;
+      node = raw === "gateway" || raw === "dl" || raw === "h1" || raw === "us1" ? raw : DEFAULT_MIRROR_NODE;
     } catch {
       node = DEFAULT_MIRROR_NODE;
     }

@@ -50,25 +50,23 @@ import (
 	"yszhp-mygo-spike/internal/store"
 )
 
-// Node bases, in try order (design prep §3, S1: dl → h1 → us1 → sz1).
+// Node bases, in try order: unified gateway first, then direct fallback
+// nodes dl → h1 → us1 → sz1.
 const (
+	// GatewayNode is the unified Huawei Nginx gateway.
+	GatewayNode = "https://api.superterra.online:7443"
 	// PrimaryNode is the Huawei mirror.
 	PrimaryNode = "https://dl.superterra.online:7443"
-	// H1Node is the Huawei mirror's second hostname (same box as dl,
-	// so a dl failure is retried on the same machine under h1).
-	// Verified live at S1 time: GET /dl-health on h1:7443 → 200 "ok".
+	// H1Node is the Huawei mirror's second hostname (same box as dl).
 	H1Node = "https://h1.superterra.online:7443"
 	// FallbackNode is the ECS mirror.
 	FallbackNode = "https://us1.superterra.online:7443"
-	// SZ1Node is the Tencent Shenzhen node (write primary, third
-	// fallback). Its TCP 7443 was not open at S1 time (curl
-	// /dl-health → empty reply, exit 52); it sits last in the chain,
-	// so it only costs one failed attempt when every node is down.
+	// SZ1Node is the Tencent Shenzhen node (last fallback).
 	SZ1Node = "https://sz1.superterra.online:7443"
 )
 
 // DefaultNodes is the authoritative node try-order.
-var DefaultNodes = []string{PrimaryNode, H1Node, FallbackNode, SZ1Node}
+var DefaultNodes = []string{GatewayNode, PrimaryNode, H1Node, FallbackNode, SZ1Node}
 
 // DefaultRetryDelays is the backoff between attempts after all nodes
 // failed (design prep §3): retry 1 after 1s, retry 2 after 3s, retry 3
@@ -146,11 +144,14 @@ var errRetryable = errors.New("mirror: all nodes failed")
 
 // Service is the Mirror binding. All methods are safe for concurrent use.
 type Service struct {
-	tasks  taskStore
-	http   *http.Client
-	nodes  []string
-	appKey string
-	dir    string
+	tasks        taskStore
+	store        store.Store
+	http         *http.Client
+	nodes        []string
+	gatewayNode  string
+	sourceLookup func(string) string
+	appKey       string
+	dir          string
 
 	maxConcurrent    int
 	retryDelays      []time.Duration
@@ -185,9 +186,19 @@ type Service struct {
 // Option configures a Service.
 type Option func(*Service)
 
-// WithNodes overrides the node try-order (default Primary, Fallback).
+// WithNodes overrides the node try-order.
 func WithNodes(nodes ...string) Option {
 	return func(s *Service) { s.nodes = append([]string(nil), nodes...) }
+}
+
+// WithGatewayNode sets the unified gateway base URL whose 404 terminates immediately.
+func WithGatewayNode(node string) Option {
+	return func(s *Service) { s.gatewayNode = strings.TrimSuffix(strings.TrimSpace(node), "/") }
+}
+
+// WithSourceLookup overrides how remotePath's source ("mirror" / "community") is resolved.
+func WithSourceLookup(fn func(string) string) Option {
+	return func(s *Service) { s.sourceLookup = fn }
 }
 
 // WithAppKey overrides the X-App-Key header value (default
@@ -252,7 +263,9 @@ func NewService(st store.Store, opts ...Option) (*Service, error) {
 	}
 	s := &Service{
 		tasks:            ts,
+		store:            st,
 		nodes:            append([]string(nil), DefaultNodes...),
+		gatewayNode:      GatewayNode,
 		appKey:           config.AppKey,
 		maxConcurrent:    DefaultMaxConcurrent,
 		retryDelays:      append([]time.Duration(nil), DefaultRetryDelays...),
@@ -264,6 +277,15 @@ func NewService(st store.Store, opts ...Option) (*Service, error) {
 		seq:              make(map[string]int64),
 		lastEmit:         make(map[string]time.Time),
 		attemptEpoch:     make(map[string]int64),
+	}
+	if st != nil {
+		s.sourceLookup = func(remotePath string) string {
+			rel := strings.TrimPrefix(remotePath, "/")
+			if n, err := st.GetNode(context.Background(), "/"+rel); err == nil {
+				return n.Source
+			}
+			return ""
+		}
 	}
 	s.emit = func(p DownloadProgress) { _ = DownloadProgressEvent.Broadcast(p) }
 	for _, o := range opts {

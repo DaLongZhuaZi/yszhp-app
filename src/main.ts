@@ -6,6 +6,7 @@ import { navigate, onRouteChange, type Route } from "./router";
 import { renderCatalogPage } from "./pages/catalog";
 import { renderSearchPage } from "./pages/search";
 import { renderDownloadsPage } from "./pages/downloads";
+import { renderUploadsPage } from "./pages/uploads";
 import { renderLibraryPage } from "./pages/library";
 import { renderLoginPage } from "./pages/login";
 import { renderPdfReaderPage } from "./pages/pdf-reader";
@@ -13,6 +14,7 @@ import { renderOfficeViewerPage } from "./pages/office-viewer";
 import { applySavedSettings, renderSettingsPage } from "./pages/settings";
 import { renderStoragePage } from "./pages/storage";
 import { ensureLoggedIn } from "./components/login-dialog";
+import { isWebRuntime } from "./platform/bridge";
 
 const page = document.querySelector<HTMLElement>("#page")!;
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("#tabs button")];
@@ -21,6 +23,7 @@ const TAB_HASH: Record<string, string> = {
   catalog: "#/catalog",
   search: "#/search",
   downloads: "#/downloads",
+  uploads: "#/uploads",
   library: "#/library",
   settings: "#/settings",
 };
@@ -45,11 +48,13 @@ function setActiveTab(route: Route): void {
         ? "search"
         : route.name === "downloads"
           ? "downloads"
-          : route.name === "library"
-            ? "library"
-            : route.name === "settings" || route.name === "storage"
-              ? "settings"
-              : "";
+          : route.name === "uploads"
+            ? "uploads"
+            : route.name === "library"
+              ? "library"
+              : route.name === "settings" || route.name === "storage"
+                ? "settings"
+                : "";
   for (const tab of tabButtons) {
     tab.classList.toggle("active", tab.dataset.route === active);
   }
@@ -65,6 +70,8 @@ function render(route: Route): void {
     cleanup = renderSearchPage(page, route.q);
   } else if (route.name === "downloads") {
     cleanup = renderDownloadsPage(page);
+  } else if (route.name === "uploads") {
+    cleanup = renderUploadsPage(page);
   } else if (route.name === "library") {
     cleanup = renderLibraryPage(page);
   } else if (route.name === "login") {
@@ -91,3 +98,7 @@ onRouteChange(render);
 // Login gate: no token on first launch, or Auth reporting re-login is
 // needed, pops the login dialog. Rendering does not wait for it.
 void ensureLoggedIn();
+
+if (isWebRuntime() && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+}

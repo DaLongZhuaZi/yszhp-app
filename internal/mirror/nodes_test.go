@@ -69,10 +69,11 @@ func TestNodeBaseAcceptsAllNodes(t *testing.T) {
 	// S1 1-1: h1 and sz1 are legal node ids in the chain (they were
 	// unknown before S1); nodeBase maps each id to its base URL.
 	for id, want := range map[string]string{
-		NodeDL:  PrimaryNode,
-		NodeH1:  H1Node,
-		NodeUS1: FallbackNode,
-		NodeSZ1: SZ1Node,
+		NodeGateway: GatewayNode,
+		NodeDL:      PrimaryNode,
+		NodeH1:      H1Node,
+		NodeUS1:     FallbackNode,
+		NodeSZ1:     SZ1Node,
 	} {
 		got, ok := nodeBase(id)
 		if !ok || got != want {
@@ -134,15 +135,16 @@ func TestSetPreferredNodeOrder(t *testing.T) {
 func TestFourNodeDefaultOrderFallsThroughToUS1(t *testing.T) {
 	stub := &hostStub{}
 	client := &http.Client{Transport: stub}
-	// No WithNodes: the service must default to dl → h1 → us1 → sz1.
+	// No WithNodes: the service must default to gateway → dl → h1 → us1 → sz1.
 	svc, _ := newTestService(t, nil, WithHTTPClient(client))
-	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
+	sameOrder(t, svc.nodeOrder(), []string{GatewayNode, PrimaryNode, H1Node, FallbackNode, SZ1Node})
 
+	const gwHost = "api.superterra.online:7443"
 	const dlHost = "dl.superterra.online:7443"
 	const h1Host = "h1.superterra.online:7443"
 	const us1Host = "us1.superterra.online:7443"
 
-	// Default order: dl 403s, h1 403s, us1 serves; sz1 is never tried.
+	// Default order: gateway 403s, dl 403s, h1 403s, us1 serves; sz1 is never tried.
 	id, err := svc.Download("x/y.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +153,7 @@ func TestFourNodeDefaultOrderFallsThroughToUS1(t *testing.T) {
 	if task.ActiveMirror != FallbackNode {
 		t.Errorf("ActiveMirror = %q, want %q", task.ActiveMirror, FallbackNode)
 	}
-	sameOrder(t, stub.hitHosts(), []string{dlHost, h1Host, us1Host})
+	sameOrder(t, stub.hitHosts(), []string{gwHost, dlHost, h1Host, us1Host})
 
 	// Prefer us1: the next download goes straight to us1, one hit only.
 	if err := svc.SetPreferredNode("us1"); err != nil {
@@ -218,4 +220,81 @@ func TestSetPreferredNodeAffectsDownload(t *testing.T) {
 		t.Errorf("ActiveMirror = %q, want %q", task3.ActiveMirror, FallbackNode)
 	}
 	sameOrder(t, stub.hitHosts(), []string{dlHost, us1Host})
+}
+
+func TestGateway404TerminatesWithoutFallbackAnd5xxFallsBack(t *testing.T) {
+	gw404 := statusServer(t, http.StatusNotFound)
+	var directHits sync.Mutex
+	var count int
+	directOK := &http.Server{}
+	_ = directOK
+	stub := &funcRT{fn: func(req *http.Request) (*http.Response, error) {
+		directHits.Lock()
+		count++
+		directHits.Unlock()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("ok")),
+			Request:    req,
+		}, nil
+	}}
+	_ = stub
+	directSrv := statusServer(t, http.StatusOK)
+	svc, _ := newTestService(t, nil, WithNodes(gw404.URL, directSrv.URL), WithGatewayNode(gw404.URL))
+	id, err := svc.Download("x/missing.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := waitTaskStatus(t, svc, id, StatusFailed)
+	if task.ErrorMessage != NotFoundMessage {
+		t.Fatalf("gateway 404 ErrorMessage = %q, want %q", task.ErrorMessage, NotFoundMessage)
+	}
+
+	gw500 := statusServer(t, http.StatusBadGateway)
+	svc2, _ := newTestService(t, nil, WithNodes(gw500.URL, directSrv.URL), WithGatewayNode(gw500.URL))
+	id2, err := svc2.Download("x/ok.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task2 := waitTaskStatus(t, svc2, id2, StatusCompleted)
+	if task2.ActiveMirror != directSrv.URL {
+		t.Fatalf("expected fallback to direct node on gateway 502, got %q", task2.ActiveMirror)
+	}
+}
+
+type funcRT struct{ fn func(*http.Request) (*http.Response, error) }
+
+func (f *funcRT) RoundTrip(r *http.Request) (*http.Response, error) { return f.fn(r) }
+
+func TestCommunitySourceUsesCommunityDownloadPrefix(t *testing.T) {
+	var gotPath string
+	rt := &funcRT{fn: func(req *http.Request) (*http.Response, error) {
+		gotPath = req.URL.Path
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Header:        make(http.Header),
+			Body:          io.NopCloser(strings.NewReader("comm-bytes")),
+			ContentLength: 10,
+			Request:       req,
+		}, nil
+	}}
+	svc, _ := newTestService(t, nil,
+		WithNodes("https://api.superterra.online:7443"),
+		WithHTTPClient(&http.Client{Transport: rt}),
+		WithSourceLookup(func(p string) string {
+			if strings.Contains(p, "notes.docx") {
+				return "community"
+			}
+			return "mirror"
+		}),
+	)
+	id, err := svc.Download("高数/notes.docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskStatus(t, svc, id, StatusCompleted)
+	if gotPath != "/dl/community/高数/notes.docx" {
+		t.Fatalf("community request path = %q, want /dl/community/高数/notes.docx", gotPath)
+	}
 }

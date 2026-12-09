@@ -428,3 +428,70 @@ func readFixtureGeneratedAt(t *testing.T) string {
 	t.Helper()
 	return loadFixture(t).GeneratedAt
 }
+
+func TestFetchIndexGateway404IsTerminal(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/index-fixture.json")
+	var gwHits, directHits atomic.Int32
+	gw := fixtureServer(t, 404, "not found", &gwHits, nil)
+	direct := fixtureServer(t, 200, string(raw), &directHits, nil)
+	svc := NewService(store.NewMemoryStore(), WithURLs(gw.URL, direct.URL), WithGatewayURL(gw.URL))
+	if _, err := svc.FetchIndex(t.Context()); err == nil {
+		t.Fatal("gateway 404 must fail immediately")
+	}
+	if gwHits.Load() != 1 || directHits.Load() != 0 {
+		t.Fatalf("hits gw=%d direct=%d, want 1/0 (must not fallback on gateway 404)", gwHits.Load(), directHits.Load())
+	}
+}
+
+func TestIngestPersistsCompleteSnapshotFieldsAndVersionBump(t *testing.T) {
+	st := newTestStore(t)
+	svc := NewService(st)
+	ctx := t.Context()
+	doc := &Document{
+		Format:      Format,
+		Version:     3,
+		GeneratedAt: "2026-12-10T01:00:00Z",
+		Count:       2,
+		Entries: []Entry{
+			{
+				Path: "高等数学/课件.pptx", Name: "课件.pptx", Parent: "高等数学", Subject: "高等数学",
+				Ext: "pptx", Size: 2048, Mtime: 1796800000, FileID: 101, Source: "community",
+				Tags: []string{"期末", "讲义"}, BlobSHA256: strings.Repeat("a", 64), Title: "高数课件",
+				Companion: &CompanionInfo{Has: true, SHA256: strings.Repeat("b", 64), PublicPath: "/dl/community/_preview/101/1.pdf"},
+			},
+			{
+				Path: "高等数学/讲义.docx", Name: "讲义.docx", Parent: "高等数学", Subject: "高等数学",
+				Ext: "docx", Size: 1024, Mtime: 1796800001, FileID: 102, Source: "community",
+				BlobSHA256: strings.Repeat("c", 64), Companion: &CompanionInfo{Has: false},
+			},
+		},
+	}
+	if err := svc.IngestIndex(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	n1, err := st.GetNodeByFileID(ctx, 101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n1.Source != "community" || len(n1.Tags) != 2 || !n1.CompanionHas || n1.CompanionPublicPath != "/dl/community/_preview/101/1.pdf" {
+		t.Fatalf("unexpected node 101: %+v", n1)
+	}
+	n2, err := st.GetNodeByFileID(ctx, 102)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n2.CompanionHas || n2.CompanionPublicPath != "" {
+		t.Fatalf("unexpected companion on node 102: %+v", n2)
+	}
+	// Version bump with same generated_at triggers rebuild.
+	doc2 := *doc
+	doc2.Version = 4
+	doc2.Entries = []Entry{doc.Entries[0]}
+	doc2.Count = 1
+	if err := svc.IngestIndex(ctx, &doc2); err != nil {
+		t.Fatal(err)
+	}
+	if cnt, _ := st.CountIndexedNodes(ctx); cnt != 1 {
+		t.Fatalf("count after version bump = %d, want 1", cnt)
+	}
+}

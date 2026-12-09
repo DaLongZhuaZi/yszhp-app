@@ -20,7 +20,7 @@
 // segment escaped. Go uses url.PathEscape per segment; here
 // encodeURIComponent per segment is the equivalent (it escapes at
 // least as much, and the Go FileServer decodes %XX the same way).
-import * as mygo from "../mygo";
+import * as mygo from "../platform/bridge";
 import { listOffline } from "./library";
 
 /** One resolved file, mirroring Go reader.PreparedFile. */

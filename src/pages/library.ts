@@ -16,8 +16,7 @@
 // Empty / error states use the centered-state + Retry mode from the
 // downloads page. Subject chips reuse the catalog's source: the root
 // directory listing (Catalog.listDirectory("/", 1, 0), dirs only).
-import { Catalog } from "../mygo";
-import { Search } from "../mygo";
+import { Catalog, Search } from "../platform/bridge";
 import { navigate, officeUrl, pdfUrl } from "../router";
 import { isOfficeDocument } from "./office-viewer";
 import { createFileRow, formatDate, formatSize } from "../components/file-row";

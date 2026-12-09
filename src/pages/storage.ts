@@ -48,6 +48,7 @@
 // already holds 目录 / 搜索 / 下载 / 离线库 / 设置). Exact snippet
 // is in the M5 worker-B report.
 import { navigate } from "../router";
+import { isWebRuntime } from "../platform/bridge";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
 import { clearPreviewCache, getStorageInfo, type StorageInfo } from "../services/library";
@@ -284,10 +285,22 @@ export function renderStoragePage(container: HTMLElement): () => void {
     // header). No link is generated here, and no deep link is offered
     // as a share action.
     const sh = makeSection("分享 / 导出");
-    line(sh, "只分享文件本身：到离线库选中已下载的文件，用系统分享发送给其他应用。");
-    line(sh, "分享下载链接不可用：镜像 /dl/ 只认 App 鉴权（X-App-Key / 主站 Referer），不带鉴权的裸链接在浏览器里打开必返回 403（2026-11-28 05:35 验真：dl 与 us1 均 403；带主站 Referer 时 200、380042 字节）。不要把裸镜像链接发给别人。");
-    line(sh, "应用内 deep link（#/catalog?path=…）也不是文件分享：只有对方装了 App 且本地已有索引时才打得开，本页不提供。");
+    line(sh, "目录页中已登录用户可直接点击「分享」生成带时效令牌的分享链接；本地已下载文件可在离线库导出或分享。");
     actionButton(sh, "去离线库选择文件分享", () => navigate("#/library"));
+
+    if (isWebRuntime()) {
+      const webSec = makeSection("Web 端存储与运行时限制说明");
+      line(webSec, "1. 离线文件存于浏览器私有 OPFS 空间，无法直接暴露为系统文件系统路径（仍可导出保存）。");
+      line(webSec, "2. 关闭浏览器标签页后无法在系统后台继续下载；请保留标签页开启直至下载完成。");
+      line(webSec, "3. 账号登录凭证保存于浏览器 IndexedDB/localStorage，安全隔离弱于原生 Keystore/Keychain。");
+      line(webSec, "4. 浏览器可能受配额与清理策略影响，系统已自动申请持久化存储（navigator.storage.persist）。");
+      if (typeof navigator !== "undefined" && navigator.storage?.persisted) {
+        void navigator.storage.persisted().then((ok) => {
+          if (!alive) return;
+          line(webSec, `当前浏览器持久化存储状态：${ok ? "已授予（Persistent）" : "未授予（Best-effort）"}`);
+        });
+      }
+    }
   };
 
   load();

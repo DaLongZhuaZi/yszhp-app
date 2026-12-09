@@ -22,7 +22,7 @@ import {
   type ReadingProgress,
   type RecentItem,
   type StorageInfo,
-} from "../mygo";
+} from "../platform/bridge";
 
 export type { CachedFile, Favorite, ReadingProgress, RecentItem, StorageInfo };
 

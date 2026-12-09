@@ -6,9 +6,11 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"yszhp-mygo-spike/internal/apiclient"
 	"yszhp-mygo-spike/internal/auth"
 	"yszhp-mygo-spike/internal/catalog"
 	"yszhp-mygo-spike/internal/config"
+	"yszhp-mygo-spike/internal/harness"
 	"yszhp-mygo-spike/internal/index"
 	"yszhp-mygo-spike/internal/library"
 	"yszhp-mygo-spike/internal/mirror"
@@ -49,7 +51,8 @@ func main() {
 	} else {
 		log.Print("securestore: native store unavailable; using memory token store (tokens will not survive restart)")
 	}
-	authSvc := auth.NewService(tokenStore)
+	apiClient := apiclient.NewClient(apiclient.WithAppKey(config.AppKey))
+	authSvc := auth.NewService(tokenStore, auth.WithAPIClient(apiClient))
 	st := openStore()
 	// M2 index: the remote yszhp-mirror-index v1 document is fetched
 	// from the mirror nodes (public, no auth) and rebuilt into the
@@ -154,6 +157,12 @@ func main() {
 	mygo.BindAs("Auth", auth.NewAPI(authSvc))
 	mygo.BindAs("Catalog", catalogSvc)
 	mygo.BindAs("Search", searchSvc)
+	harnessOpts := []harness.Option{}
+	if libSvc != nil {
+		harnessOpts = append(harnessOpts, harness.WithLibrary(libSvc))
+	}
+	harnessSvc := harness.NewService(apiClient, authSvc, st, indexSvc, harnessOpts...)
+	mygo.BindAs("Harness", harnessSvc)
 	// Index sync runs once in the background at startup (never blocks
 	// the first screen); the catalog page also offers a manual refresh.
 	indexSvc.SyncInBackground()

@@ -31,17 +31,24 @@ import (
 // the frontend renders); remote-only fields (Sign/Thumb/RawURL) are
 // always empty for local-index rows.
 type FsItem struct {
-	Name       string     `json:"name"`
-	Size       int64      `json:"size"`
-	IsDir      bool       `json:"isDir"`
-	Modified   *time.Time `json:"modified,omitempty"`
-	Created    *time.Time `json:"created,omitempty"`
-	Sign       string     `json:"sign"`
-	Thumb      string     `json:"thumb"`
-	Type       int        `json:"type"`
-	HashInfo   string     `json:"hashInfo"`
-	RawURL     string     `json:"rawUrl,omitempty"`
-	ParentPath string     `json:"parentPath,omitempty"`
+	Name                string     `json:"name"`
+	Size                int64      `json:"size"`
+	IsDir               bool       `json:"isDir"`
+	Modified            *time.Time `json:"modified,omitempty"`
+	Created             *time.Time `json:"created,omitempty"`
+	Sign                string     `json:"sign"`
+	Thumb               string     `json:"thumb"`
+	Type                int        `json:"type"`
+	HashInfo            string     `json:"hashInfo"`
+	RawURL              string     `json:"rawUrl,omitempty"`
+	ParentPath          string     `json:"parentPath,omitempty"`
+	FileID              int64      `json:"fileId,omitempty"`
+	Source              string     `json:"source,omitempty"`
+	Tags                []string   `json:"tags,omitempty"`
+	BlobSHA256          string     `json:"blobSha256,omitempty"`
+	Title               string     `json:"title,omitempty"`
+	CompanionHas        bool       `json:"companionHas,omitempty"`
+	CompanionPublicPath string     `json:"companionPublicPath,omitempty"`
 }
 
 // Fingerprint mirrors OpenListFsItem.fingerprint:
@@ -161,12 +168,19 @@ func (s *Service) ListDirectory(ctx context.Context, path string, page, perPage 
 	items := make([]FsItem, 0, len(nodes))
 	for _, n := range nodes {
 		items = append(items, FsItem{
-			Name:       n.Name,
-			Size:       n.Size,
-			IsDir:      n.IsDir,
-			Modified:   n.Modified,
-			HashInfo:   n.HashInfo,
-			ParentPath: normalized,
+			Name:                n.Name,
+			Size:                n.Size,
+			IsDir:               n.IsDir,
+			Modified:            n.Modified,
+			HashInfo:            n.HashInfo,
+			ParentPath:          normalized,
+			FileID:              n.FileID,
+			Source:              n.Source,
+			Tags:                n.Tags,
+			BlobSHA256:          n.BlobSHA256,
+			Title:               n.Title,
+			CompanionHas:        n.CompanionHas,
+			CompanionPublicPath: n.CompanionPublicPath,
 		})
 	}
 	total := len(items)

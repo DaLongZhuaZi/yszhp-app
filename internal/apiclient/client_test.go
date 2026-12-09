@@ -230,3 +230,177 @@ func TestClientValidationRejectsEmptyInput(t *testing.T) {
 		t.Error("CreateUpload with empty ext must fail")
 	}
 }
+
+func TestDefaultBaseURLIsUnifiedGateway(t *testing.T) {
+	if DefaultBaseURL != "https://api.superterra.online:7443/api/v1" {
+		t.Fatalf("DefaultBaseURL = %q, want unified gateway", DefaultBaseURL)
+	}
+}
+
+func TestRetryAfterAndDuplicateContentParsing(t *testing.T) {
+	_, c := mockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/uploads":
+			w.Header().Set("Retry-After", "42")
+			writeJSON(t, w, http.StatusTooManyRequests, map[string]any{
+				"error": "rate_limited", "message": "请求过于频繁",
+			})
+		case "/uploads/up-1/complete":
+			writeJSON(t, w, http.StatusConflict, map[string]any{
+				"error":            "duplicate_content",
+				"message":          "相同内容已发布",
+				"existing_file_id": 88,
+				"existing_url":     "/api/v1/files/88",
+			})
+		}
+	})
+	c.SetJWT("tok")
+	_, err := c.CreateUpload(context.Background(), "a.pdf", 10, "pdf")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 429 || apiErr.RetryAfter != 42 {
+		t.Fatalf("429 error = %+v, want RetryAfter=42", apiErr)
+	}
+	_, err = c.CompleteUpload(context.Background(), "up-1", strings.Repeat("a", 64))
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 409 || apiErr.ExistingFileID != 88 || apiErr.ExistingURL != "/api/v1/files/88" {
+		t.Fatalf("409 error = %+v, want existing_file_id=88", apiErr)
+	}
+}
+
+func TestExtendedAPIEndpoints(t *testing.T) {
+	ctx := context.Background()
+	_, c := mockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/register":
+			writeJSON(t, w, http.StatusCreated, map[string]any{"user_id": 42, "email_verification_required": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/verify":
+			writeJSON(t, w, http.StatusOK, map[string]bool{"verified": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/verify-resend":
+			writeJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/refresh":
+			writeJSON(t, w, http.StatusOK, map[string]any{"token": "tok-2", "expires_in": 7200, "refresh_token": "ref-2"})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/logout":
+			writeJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/change-password":
+			writeJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/auth/me":
+			writeJSON(t, w, http.StatusOK, map[string]any{"user_id": 42, "email": "u@test", "status": "active"})
+		case r.Method == http.MethodPut && r.URL.Path == "/uploads/up-1/chunks/0":
+			b, _ := io.ReadAll(r.Body)
+			if string(b) != "chunk0" {
+				t.Errorf("chunk body = %q", string(b))
+			}
+			writeJSON(t, w, http.StatusOK, map[string]int{"received": 1})
+		case r.Method == http.MethodGet && r.URL.Path == "/uploads/up-1":
+			writeJSON(t, w, http.StatusOK, map[string]any{"received_chunks": []int{0}, "total_chunks": 2})
+		case r.Method == http.MethodPost && r.URL.Path == "/uploads/up-1/complete":
+			body := readJSONBody(t, r)
+			if _, hasComp := body["companion_upload_id"]; hasComp {
+				t.Errorf("complete must not send companion_upload_id: %v", body)
+			}
+			writeJSON(t, w, http.StatusCreated, map[string]any{"file_id": 77, "status": "pending"})
+		case r.Method == http.MethodGet && r.URL.Path == "/uploads/mine":
+			writeJSON(t, w, http.StatusOK, map[string]any{
+				"items": []map[string]any{{"file_id": 77, "title": "note.pdf", "status": "rejected", "reject_reason": "格式不符", "created_at": 1700000000}},
+				"total": 1, "page": 1, "page_size": 20,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/files/77/share":
+			body := readJSONBody(t, r)
+			if body["purpose"] != "share" {
+				t.Errorf("share purpose = %v", body)
+			}
+			writeJSON(t, w, http.StatusCreated, map[string]any{"url": "https://api.superterra.online:7443/dl/a?token=t", "token": "t", "expires_at": 1800000000})
+		case r.Method == http.MethodPost && r.URL.Path == "/files/77/report":
+			writeJSON(t, w, http.StatusCreated, map[string]any{"report_id": 9})
+		case r.Method == http.MethodPost && r.URL.Path == "/tokens/preview":
+			if r.Header.Get("X-App-Key") != "app-k" {
+				t.Errorf("missing X-App-Key on /tokens/preview")
+			}
+			writeJSON(t, w, http.StatusCreated, map[string]any{"url": "https://api.superterra.online:7443/dl/community/_preview/77/1.pdf?token=p", "token": "p", "expires_at": 1800000000})
+		case r.Method == http.MethodPost && r.URL.Path == "/favorites/77":
+			writeJSON(t, w, http.StatusCreated, map[string]any{"file_id": 77, "created_at": 1700000000})
+		case r.Method == http.MethodGet && r.URL.Path == "/favorites":
+			writeJSON(t, w, http.StatusOK, map[string]any{"items": []map[string]any{{"id": 77, "title": "note.pdf", "ext": "pdf", "source": "community"}}, "total": 1, "page": 1, "page_size": 20})
+		case r.Method == http.MethodDelete && r.URL.Path == "/favorites/77":
+			writeJSON(t, w, http.StatusOK, map[string]bool{"deleted": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/collections":
+			writeJSON(t, w, http.StatusCreated, map[string]any{"collection_id": 5})
+		case r.Method == http.MethodPost && r.URL.Path == "/collections/5/items":
+			writeJSON(t, w, http.StatusCreated, map[string]any{"collection_id": 5, "file_id": 77, "created_at": 1700000000})
+		case r.Method == http.MethodGet && r.URL.Path == "/collections/mine":
+			writeJSON(t, w, http.StatusOK, map[string]any{"items": []map[string]any{{"id": 5, "title": "高数复习"}}, "total": 1, "page": 1, "page_size": 20})
+		case r.Method == http.MethodGet && r.URL.Path == "/files/77":
+			writeJSON(t, w, http.StatusOK, map[string]any{"id": 77, "title": "note.pdf", "status": "approved", "ext": "pdf", "source": "community"})
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	c.appKey = "app-k"
+	reg, err := c.Register(ctx, "u@test", "Pass1234")
+	if err != nil || reg.UserID != "42" {
+		t.Fatalf("Register numeric user_id: %+v %v", reg, err)
+	}
+	if err := c.Verify(ctx, "u@test", "123456"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.VerifyResend(ctx, "u@test"); err != nil {
+		t.Fatal(err)
+	}
+	toks, err := c.Refresh(ctx, "ref-1")
+	if err != nil || toks.Token != "tok-2" {
+		t.Fatalf("Refresh: %+v %v", toks, err)
+	}
+	c.SetJWT(toks.Token)
+	if me, err := c.Me(ctx); err != nil || me.UserID != 42 {
+		t.Fatalf("Me: %+v %v", me, err)
+	}
+	if err := c.ChangePassword(ctx, "old", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.PutUploadChunk(ctx, "up-1", 0, []byte("chunk0")); err != nil || n != 1 {
+		t.Fatalf("PutUploadChunk: %d %v", n, err)
+	}
+	if st, err := c.GetUpload(ctx, "up-1"); err != nil || st.TotalChunks != 2 {
+		t.Fatalf("GetUpload: %+v %v", st, err)
+	}
+	if comp, err := c.CompleteUpload(ctx, "up-1", strings.Repeat("a", 64)); err != nil || comp.FileID != 77 {
+		t.Fatalf("CompleteUpload: %+v %v", comp, err)
+	}
+	mine, err := c.ListOwnUploads(ctx, 1, 20)
+	if err != nil || len(mine.Items) != 1 || mine.Items[0].RejectReason != "格式不符" {
+		t.Fatalf("ListOwnUploads: %+v %v", mine, err)
+	}
+	if _, err := c.GetFile(ctx, 77); err != nil {
+		t.Fatal(err)
+	}
+	if sh, err := c.ShareFile(ctx, 77, nil); err != nil || sh.Token != "t" {
+		t.Fatalf("ShareFile: %+v %v", sh, err)
+	}
+	if rp, err := c.ReportFile(ctx, 77, "违规内容"); err != nil || rp.ReportID != 9 {
+		t.Fatalf("ReportFile: %+v %v", rp, err)
+	}
+	if pv, err := c.RequestPreviewToken(ctx, 77, nil); err != nil || pv.Token != "p" {
+		t.Fatalf("RequestPreviewToken: %+v %v", pv, err)
+	}
+	if _, err := c.AddFavorite(ctx, 77); err != nil {
+		t.Fatal(err)
+	}
+	if favs, err := c.ListFavorites(ctx, 1, 20); err != nil || favs.Total != 1 {
+		t.Fatalf("ListFavorites: %+v %v", favs, err)
+	}
+	if err := c.RemoveFavorite(ctx, 77); err != nil {
+		t.Fatal(err)
+	}
+	if col, err := c.CreateCollection(ctx, "高数复习"); err != nil || col.CollectionID != 5 {
+		t.Fatalf("CreateCollection: %+v %v", col, err)
+	}
+	if err := c.AddCollectionItem(ctx, 5, 77); err != nil {
+		t.Fatal(err)
+	}
+	if cols, err := c.ListMyCollections(ctx, 1, 20); err != nil || cols.Total != 1 {
+		t.Fatalf("ListMyCollections: %+v %v", cols, err)
+	}
+	if err := c.Logout(ctx, "ref-2"); err != nil {
+		t.Fatal(err)
+	}
+}

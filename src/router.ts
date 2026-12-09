@@ -13,6 +13,7 @@ export type Route =
   | { name: "catalog"; path: string }
   | { name: "search"; q: string }
   | { name: "downloads"; page: "downloads" }
+  | { name: "uploads" }
   | { name: "library" }
   | { name: "login" }
   | { name: "settings" }
@@ -29,6 +30,9 @@ export function parseHash(hash: string): Route {
   }
   if (pathPart === "/downloads") {
     return { name: "downloads", page: "downloads" };
+  }
+  if (pathPart === "/uploads") {
+    return { name: "uploads" };
   }
   if (pathPart === "/library") {
     return { name: "library" };
