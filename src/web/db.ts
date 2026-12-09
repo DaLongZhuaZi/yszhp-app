@@ -216,32 +216,81 @@ export class WebDB {
     });
   }
 
-  async replaceNodes(nodes: FsNode[], metadata: KVRecord[] = []): Promise<void> {
-    // 在开启写事务前校验整批数据。条目与版本一起提交，读者看不到中间状态。
+  async readIndexState() {
+    const keys = ["index_version", "index_generated_at", "index_source", "index_etag"] as const;
+    const state = (version: string, generatedAt: string, url: string, etag: string, count: number) =>
+      ({ version, generatedAt, url, etag, populated: count > 0 });
+    const db = await this.openIDB();
+    if (!db) {
+      const meta = this.memStore("sync_meta");
+      const values = keys.map((key) => (meta.get(key) as KVRecord | undefined)?.value ?? "");
+      return state(values[0]!, values[1]!, values[2]!, values[3]!, this.memStore("fs_nodes").size);
+    }
+    return new Promise<ReturnType<typeof state>>((resolve, reject) => {
+      const tx = db.transaction(["fs_nodes", "sync_meta"]);
+      const meta = tx.objectStore("sync_meta");
+      const requests = keys.map((key) => meta.get(key));
+      const count = tx.objectStore("fs_nodes").count();
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => {
+        const value = (i: number) => (requests[i]!.result as KVRecord | undefined)?.value ?? "";
+        resolve(state(value(0), value(1), value(2), value(3), count.result));
+      };
+    });
+  }
+
+  async replaceNodes(nodes: FsNode[], metadata: KVRecord[] = []): Promise<boolean> {
     const ordered = orderedNodes(nodes);
     if (ordered.some((node) => !node.path) || new Set(ordered.map((node) => node.path)).size !== ordered.length) {
       throw new Error("索引包含空路径或重复路径");
     }
+    const incoming = metadata.find(({ key }) => key === "index_version");
+    const generated = metadata.find(({ key }) => key === "index_generated_at")?.value ?? "";
+    const isOutdated = (version: KVRecord | undefined, date: KVRecord | undefined, count: number) => {
+      if (!incoming || !version || count === 0) return false;
+      const difference = Number(incoming.value) - Number(version.value);
+      return difference < 0 || (difference === 0 && !!date &&
+        (generated === date.value || Date.parse(generated) < Date.parse(date.value)));
+    };
     const db = await this.openIDB();
     if (!db) {
+      const meta = this.memStore("sync_meta");
+      if (isOutdated(meta.get("index_version") as KVRecord | undefined,
+        meta.get("index_generated_at") as KVRecord | undefined, this.memStore("fs_nodes").size)) return false;
       this.mem.set("fs_nodes", new Map(ordered.map((node) => [node.path, node])));
-      for (const entry of metadata) this.memStore("sync_meta").set(entry.key, entry);
-      return;
+      for (const entry of metadata) meta.set(entry.key, entry);
+      return true;
     }
     return new Promise((resolve, reject) => {
       const stores = metadata.length ? ["fs_nodes", "sync_meta"] : ["fs_nodes"];
       const tx = db.transaction(stores, "readwrite");
-      tx.oncomplete = () => resolve();
+      const os = tx.objectStore("fs_nodes");
+      let applied = false;
+      tx.oncomplete = () => resolve(applied);
       tx.onabort = () => reject(tx.error ?? new Error("索引写入已回滚"));
-      try {
-        const os = tx.objectStore("fs_nodes");
-        os.clear();
-        for (const node of ordered) os.put(node);
-        for (const entry of metadata) tx.objectStore("sync_meta").put(entry);
-      } catch (error) {
-        tx.abort();
-        reject(error);
+      const write = () => {
+        try {
+          os.clear();
+          for (const node of ordered) os.put(node);
+          for (const entry of metadata) tx.objectStore("sync_meta").put(entry);
+          applied = true;
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+      if (!incoming) {
+        write();
+        return;
       }
+      // 在持有同一个写事务时核对版本，覆盖没有 Web Locks 的浏览器。
+      const meta = tx.objectStore("sync_meta");
+      const version = meta.get("index_version");
+      const date = meta.get("index_generated_at");
+      const count = os.count();
+      count.onsuccess = () => {
+        if (!isOutdated(version.result, date.result, count.result)) write();
+      };
     });
   }
 

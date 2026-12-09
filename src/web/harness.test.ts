@@ -315,3 +315,40 @@ test("目录条件刷新命中 304 时不重写条目，坏快照保留原版本
   assert.equal((await db.get<{value: string}>("sync_meta", "index_etag"))?.value, '"v3"');
   assert.equal((await db.listChildren("/课程")).total, 1);
 });
+
+test("共享缓存中迟到的旧索引不能覆盖新版本", async () => {
+  const db = new WebDB();
+  const url = "https://gw.test/index.json";
+  const snapshot = (version: number) => jsonResp(200, {
+    format: "yszhp-mirror-index", version, generated_at: "2026-12-10T01:30:00Z",
+    count: 1, total_bytes: 4,
+    entries: [{ path: `课程/版本${version}.pdf`, parent: "课程", subject: "课程",
+      name: `版本${version}.pdf`, ext: "pdf", size: 4, mtime: 1796800000, is_dir: false }],
+  }, { ETag: `"v${version}"` });
+  let finishOld!: (response: Response) => void;
+  let started!: () => void;
+  const startedOld = new Promise<void>((resolve) => { started = resolve; });
+  const oldResponse = new Promise<Response>((resolve) => { finishOld = resolve; });
+  const old = new WebHarness({ db, indexUrls: [url], fetchImpl: async () => {
+    started();
+    return oldResponse;
+  } });
+  const recent = new WebHarness({ db, indexUrls: [url], fetchImpl: async () => snapshot(5) });
+  // Node 也提供 Web Locks，这里刻意验证无锁浏览器的退化路径。
+  const locksDescriptor = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  try {
+    const pending = old.refreshIndex();
+    await startedOld;
+    await recent.refreshIndex();
+    finishOld(snapshot(4));
+    await pending;
+    const state = await db.readIndexState();
+    assert.equal(state.version, "5");
+    assert.equal(state.etag, '"v5"');
+    assert.equal((await db.listChildren("/课程")).items[0]?.path, "/课程/版本5.pdf");
+  } finally {
+    if (locksDescriptor) Object.defineProperty(navigator, "locks", locksDescriptor);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});

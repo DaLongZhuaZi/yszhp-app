@@ -400,16 +400,8 @@ export class WebHarness {
   refreshIndex(): Promise<void> {
     if (this.pendingIndexRefresh) return this.pendingIndexRefresh;
     const update = async () => {
-      const [version, generated, source, etag, populated] = await Promise.all([
-        this.db.get<KVRecord>("sync_meta", "index_version"),
-        this.db.get<KVRecord>("sync_meta", "index_generated_at"),
-        this.db.get<KVRecord>("sync_meta", "index_source"),
-        this.db.get<KVRecord>("sync_meta", "index_etag"),
-        this.db.hasNodes(),
-      ]);
-      const validator = populated && source?.value && etag?.value
-        ? { url: source.value, etag: etag.value }
-        : undefined;
+      const { version, generatedAt, url: source, etag, populated } = await this.db.readIndexState();
+      const validator = populated && source && etag ? { url: source, etag } : undefined;
       const result = await this.fetchIndexDocument(validator);
       const stamp = { key: "index_checked_at", value: String(this.now()) };
       if (!result) {
@@ -417,10 +409,10 @@ export class WebHarness {
         return;
       }
       const { doc, url, etag: nextETag } = result;
-      if (populated && Number(version?.value) > doc.version) {
+      if (populated && Number(version) > doc.version) {
         throw new Error("备用节点的索引版本较旧，已保留本地索引");
       }
-      if (populated && generated?.value === doc.generated_at && version?.value === String(doc.version)) {
+      if (populated && generatedAt === doc.generated_at && version === String(doc.version)) {
         // 仅当版本和时间戳对应同一份本地快照时才跳过重建。
         await this.db.put("sync_meta", stamp);
         return;
