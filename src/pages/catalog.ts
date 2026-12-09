@@ -12,7 +12,7 @@
 // documents in the four-level viewer; other files show their info as
 // a toast. No fake open.
 import { Catalog, Harness, type FsItem } from "../platform/bridge";
-import { catalogUrl, navigate, officeUrl, pdfUrl } from "../router";
+import { catalogUrl, getCatalogPage, navigate, officeUrl, pdfUrl, restoreRouteScroll, saveCatalogPage } from "../router";
 import { isOfficeDocument } from "../services/office-type";
 import { createFileRow, formatSize, formatDate } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -44,6 +44,59 @@ function loadRootDirs(): Promise<FsItem[]> {
     });
   }
   return rootLoad;
+}
+
+function openReportDialog(fileName: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "dialog-overlay";
+    const dialog = document.createElement("div");
+    dialog.className = "dialog";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-label", "提交举报");
+
+    const title = document.createElement("h2");
+    title.textContent = "举报资料";
+    const desc = document.createElement("p");
+    desc.className = "muted";
+    desc.textContent = `请说明举报「${fileName}」的原因：`;
+
+    const input = document.createElement("textarea");
+    input.placeholder = "例如：内容损坏、排版错误或不符合规范";
+    input.rows = 3;
+    input.style.cssText = "width:100%;padding:8px;border-radius:8px;border:1px solid var(--hairline);background:var(--bg);box-sizing:border-box;margin:8px 0;font:inherit;color:inherit;";
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:8px;";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "option-btn";
+    cancelBtn.textContent = "取消";
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "btn";
+    okBtn.textContent = "提交举报";
+
+    const close = (val: string | null) => {
+      overlay.remove();
+      resolve(val);
+    };
+    cancelBtn.addEventListener("click", () => close(null));
+    okBtn.addEventListener("click", () => {
+      const text = input.value.trim();
+      if (!text) {
+        showToast("请输入举报原因");
+        input.focus();
+        return;
+      }
+      close(text);
+    });
+    actions.append(cancelBtn, okBtn);
+    dialog.append(title, desc, input, actions);
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+    input.focus();
+  });
 }
 
 function skeleton(parent: HTMLElement, rows = 8): void {
@@ -343,7 +396,7 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
               await showLoginDialog("提交举报需要先登录。");
               return;
             }
-            const reason = window.prompt(`请输入举报「${it.name}」的原因：`)?.trim();
+            const reason = await openReportDialog(it.name);
             if (!reason) return;
             try {
               await Harness.reportFile(it.fileId!, reason);
@@ -361,7 +414,7 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   };
 
   const pageSize = 40;
-  let currentPage = 1;
+  let currentPage = getCatalogPage(path);
   let total = 0;
   let busy = false;
   const controls = document.createElement("nav");
@@ -413,8 +466,10 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
       }
       if (!alive) return;
       currentPage = target;
+      saveCatalogPage(path, target);
       total = res.total;
       renderRows(res.items);
+      if (initial) restoreRouteScroll();
       if (refresh) {
         rootDirs = null;
         rootLoad = null;
@@ -440,7 +495,7 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   previous.addEventListener("click", () => void load(currentPage - 1));
   next.addEventListener("click", () => void load(currentPage + 1));
   refreshBtn.addEventListener("click", () => void load(1, true));
-  void load(1, false, true);
+  void load(currentPage, false, true);
 
   return () => {
     alive = false;

@@ -182,12 +182,22 @@ export class WebOPFS {
     const key = this.normalized(remotePath);
     const cached = this.blobUrls.get(key);
     if (cached) return cached;
-    const data = await this.readFile(key);
+    if (typeof URL === "undefined" || !URL.createObjectURL) {
+      const st = await this.exists(key);
+      if (!st.exists) throw new Error(`opfs: file not found ${key}`);
+      return `opfs://${key}`;
+    }
+    const handle = await this.resolveFileHandle(key, false).catch(() => null);
+    if (handle) {
+      const file = await handle.getFile();
+      const typed = file.type === mime ? file : file.slice(0, file.size, mime);
+      const url = URL.createObjectURL(typed);
+      this.blobUrls.set(key, url);
+      return url;
+    }
+    const data = this.memFiles.get(key);
     if (!data) {
       throw new Error(`opfs: file not found ${key}`);
-    }
-    if (typeof URL === "undefined" || !URL.createObjectURL) {
-      return `opfs://${key}`;
     }
     const copy = new Uint8Array(data.byteLength);
     copy.set(data);

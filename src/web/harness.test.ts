@@ -426,3 +426,46 @@ test("中断后从已落盘的一 MiB 携带 If-Range 恢复下载", async () =>
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("WebOPFS getBlobUrl 优先零拷贝读取文件句柄", async () => {
+  const { WebOPFS } = await import("./opfs");
+  const opfs = new WebOPFS();
+  let arrayBufferCalled = false;
+  const fakeFile = new Blob([new Uint8Array([1, 2, 3])], { type: "application/pdf" });
+  Object.defineProperty(fakeFile, "arrayBuffer", {
+    value: async () => {
+      arrayBufferCalled = true;
+      return new ArrayBuffer(3);
+    },
+  });
+  const storageDesc = Object.getOwnPropertyDescriptor(navigator, "storage");
+  const origCreate = URL.createObjectURL;
+  Object.defineProperty(navigator, "storage", {
+    configurable: true,
+    value: {
+      getDirectory: async () => ({
+        getDirectoryHandle: async () => ({
+          getFileHandle: async () => ({
+            getFile: async () => fakeFile,
+          }),
+        }),
+      }),
+    },
+  });
+  let createdBlobType = "";
+  URL.createObjectURL = (blob: Blob) => {
+    createdBlobType = blob.type;
+    return "blob:zero-copy-ok";
+  };
+  try {
+    const url = await opfs.getBlobUrl("课程/讲义.pdf", "application/pdf");
+    assert.equal(url, "blob:zero-copy-ok");
+    assert.equal(createdBlobType, "application/pdf");
+    assert.equal(arrayBufferCalled, false);
+  } finally {
+    URL.createObjectURL = origCreate;
+    if (storageDesc) Object.defineProperty(navigator, "storage", storageDesc);
+    else Reflect.deleteProperty(navigator, "storage");
+  }
+});

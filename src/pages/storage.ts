@@ -47,7 +47,7 @@
 // page (NOT a bottom tab: plan §6 caps the tab bar at 5, and it
 // already holds 目录 / 搜索 / 下载 / 离线库 / 设置). Exact snippet
 // is in the M5 worker-B report.
-import { navigate } from "../router";
+import { getBackTarget, navigate } from "../router";
 import { isWebRuntime } from "../platform/bridge";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -92,8 +92,8 @@ export function renderStoragePage(container: HTMLElement): () => void {
   const back = document.createElement("button");
   back.type = "button";
   back.className = "link-btn";
-  back.textContent = "← 返回设置";
-  back.addEventListener("click", () => navigate("#/settings"));
+  back.textContent = "← 返回";
+  back.addEventListener("click", () => navigate(getBackTarget("#/settings")));
   page.appendChild(back);
 
   const status = document.createElement("p");

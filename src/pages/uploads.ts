@@ -160,7 +160,7 @@ export function renderUploadsPage(container: HTMLElement): () => void {
 
       if (item.status === "rejected" && item.reject_reason) {
         const reason = document.createElement("p");
-        reason.style.cssText = "margin:6px 0 0;color:var(--danger,#d93025);font-size:13px;";
+        reason.style.cssText = "margin:6px 0 0;color:var(--danger);font-size:13px;";
         reason.textContent = `拒绝原因：${item.reject_reason}`;
         card.appendChild(reason);
       }

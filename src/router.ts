@@ -86,11 +86,63 @@ export function replaceHash(hash: string): void {
   history.replaceState(null, "", hash);
 }
 
+const scrollByHash = new Map<string, number>();
+const catalogPageByPath = new Map<string, number>();
+let lastMainHash = "#/catalog";
+let currentRouteHash = "";
+
+function isSubpageRoute(route: Route): boolean {
+  return route.name === "pdf" || route.name === "office" || route.name === "storage" || route.name === "login";
+}
+
+export function currentHashString(): string {
+  return location.hash || "#/catalog";
+}
+
+export function saveCurrentScroll(): void {
+  if (!currentRouteHash) return;
+  scrollByHash.set(currentRouteHash, window.scrollY || 0);
+}
+
+export function restoreRouteScroll(hash = currentHashString()): void {
+  const y = scrollByHash.get(hash);
+  if (typeof y === "number" && y > 0) {
+    requestAnimationFrame(() => window.scrollTo(0, y));
+  } else {
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
+}
+
+export function saveCatalogPage(path: string, page: number): void {
+  if (page >= 1) catalogPageByPath.set(path || "/", page);
+}
+
+export function getCatalogPage(path: string): number {
+  return catalogPageByPath.get(path || "/") ?? 1;
+}
+
+export function getBackTarget(fallback: string): string {
+  return lastMainHash || fallback;
+}
+
 export type RouteListener = (route: Route) => void;
 
 /** Subscribe to route changes; the listener is called immediately with the current route. */
 export function onRouteChange(listener: RouteListener): () => void {
-  const handler = () => listener(parseHash(location.hash));
+  const handler = () => {
+    saveCurrentScroll();
+    const prevHash = currentRouteHash;
+    const nextHash = currentHashString();
+    const nextRoute = parseHash(nextHash);
+    if (prevHash) {
+      const prevRoute = parseHash(prevHash);
+      if (!isSubpageRoute(prevRoute)) {
+        lastMainHash = prevHash;
+      }
+    }
+    currentRouteHash = nextHash;
+    listener(nextRoute);
+  };
   window.addEventListener("hashchange", handler);
   handler();
   return () => window.removeEventListener("hashchange", handler);
