@@ -22,6 +22,7 @@ import type {
 import { WebDB } from "./db";
 import { WebHarness } from "./harness";
 import { WebOPFS } from "./opfs";
+import { LocalSearch, type SearchQuery } from "./local-search";
 import { MirrorRequestError, terminalMirrorError } from "./mirror-policy";
 
 const DOWNLOAD_GATEWAY = "https://api.superterra.online:7443";
@@ -166,6 +167,56 @@ export class WebServices {
     };
   }
 
+  private searchWorker: Worker | null = null;
+  private searchWorkerUnavailable = false;
+  private searchSequence = 0;
+  private fallbackSearch?: LocalSearch;
+  private readonly searchRequests = new Map<number, (result?: SearchResultItem[]) => void>();
+
+  private async searchWithWorker(query: SearchQuery): Promise<SearchResultItem[]> {
+    if (!query.query.trim() && !query.subject.trim() && !query.onlyOffline) return [];
+    if (!this.searchWorkerUnavailable && typeof Worker !== "undefined" &&
+        typeof indexedDB !== "undefined" && await this.db.usesPersistentStorage()) {
+      try {
+        if (!this.searchWorker) {
+          const worker = new Worker(new URL("./search-worker.ts", import.meta.url), { type: "module" });
+          const fail = () => {
+            worker.terminate();
+            this.searchWorker = null;
+            this.searchWorkerUnavailable = true;
+            for (const finish of this.searchRequests.values()) finish();
+          };
+          worker.onerror = fail;
+          worker.onmessageerror = fail;
+          worker.onmessage = (event: MessageEvent<{ id: number; results?: SearchResultItem[] }>) =>
+            this.searchRequests.get(event.data.id)?.(event.data.results);
+          this.searchWorker = worker;
+        }
+        const worker = this.searchWorker;
+        const id = ++this.searchSequence;
+        const results = await new Promise<SearchResultItem[] | undefined>((resolve) => {
+          const timeout = setTimeout(() => {
+            this.searchWorkerUnavailable = true;
+            worker.terminate();
+            if (this.searchWorker === worker) this.searchWorker = null;
+            for (const finish of this.searchRequests.values()) finish();
+          }, 5_000);
+          this.searchRequests.set(id, (result) => {
+            clearTimeout(timeout);
+            this.searchRequests.delete(id);
+            resolve(result);
+          });
+          try { worker.postMessage({ id, query }); }
+          catch { this.searchRequests.get(id)?.(); }
+        });
+        if (results) return results;
+      } catch {
+        this.searchWorkerUnavailable = true;
+      }
+    }
+    return (this.fallbackSearch ??= new LocalSearch(this.db)).run(query);
+  }
+
   // ---- Search ----
   searchBinding() {
     return {
@@ -175,42 +226,8 @@ export class WebServices {
         onlyOffline: boolean,
         limit: number,
       ): Promise<SearchResultItem[]> => {
-        const q = query.trim().toLowerCase();
-        const subj = subjectFilter.trim();
-        if (!q && !subj && !onlyOffline) return [];
-
-        const nodes = await this.db.getAll<FsNode>("fs_nodes");
-        let cachedSet: Set<string> | null = null;
-        if (onlyOffline) {
-          const cached = await this.db.getCachedFiles();
-          cachedSet = new Set(cached.filter((c) => c.tier === "offline").map((c) => c.remotePath));
-        }
-
-        const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-        const hits: SearchResultItem[] = [];
-        for (const n of nodes) {
-          if (subj && n.subject !== subj) continue;
-          if (cachedSet && !cachedSet.has(n.path)) continue;
-          if (tokens.length > 0) {
-            const hay = `${n.name} ${n.path} ${n.subject} ${n.pinyinFull} ${n.pinyinAbbr}`.toLowerCase();
-            if (!tokens.every((t) => hay.includes(t))) continue;
-          }
-          hits.push({
-            path: n.path,
-            name: n.name,
-            subject: n.subject,
-            isDir: n.isDir,
-            size: n.size,
-            via: "like",
-            source: "local",
-          });
-        }
-        hits.sort((a, b) => {
-          if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-          if (a.path.length !== b.path.length) return a.path.length - b.path.length;
-          return a.name.localeCompare(b.name);
-        });
-        return hits.slice(0, limit > 0 ? limit : 100);
+        const request = { query, subject: subjectFilter, onlyOffline, limit };
+        return this.searchWithWorker(request);
       },
       searchRemote: async (): Promise<SearchResultItem[]> => {
         throw new Error("远程搜索不可用");

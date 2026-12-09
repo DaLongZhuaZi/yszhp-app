@@ -216,6 +216,30 @@ export class WebDB {
     });
   }
 
+  async usesPersistentStorage(): Promise<boolean> { return !!(await this.openIDB()); }
+
+  async readSearchSnapshot(previous: string): Promise<{ generation: string; nodes?: FsNode[] }> {
+    const db = await this.openIDB();
+    // 内存回退不保证调用方通过完整索引更新，始终重新读取。
+    if (!db) return { generation: "", nodes: [...this.memStore("fs_nodes").values()] as FsNode[] };
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["fs_nodes", "sync_meta"]);
+      const meta = tx.objectStore("sync_meta");
+      const version = meta.get("index_version");
+      const time = meta.get("index_generated_at");
+      let generation = "";
+      let rows: IDBRequest | undefined;
+      time.onsuccess = () => {
+        if (version.result && time.result) {
+          generation = JSON.stringify([version.result.value, time.result.value]);
+        }
+        if (!generation || generation !== previous) rows = tx.objectStore("fs_nodes").getAll();
+      };
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve({ generation, nodes: rows?.result as FsNode[] | undefined });
+    });
+  }
+
   async readIndexState() {
     const keys = ["index_version", "index_generated_at", "index_source", "index_etag"] as const;
     const state = (version: string, generatedAt: string, url: string, etag: string, count: number) =>

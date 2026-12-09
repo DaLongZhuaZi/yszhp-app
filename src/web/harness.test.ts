@@ -352,3 +352,24 @@ test("共享缓存中迟到的旧索引不能覆盖新版本", async () => {
     else Reflect.deleteProperty(navigator, "locks");
   }
 });
+
+test("本地搜索保留拼音、多词匹配、排序与离线筛选", async () => {
+  const db = new WebDB();
+  const harness = new WebHarness({ db });
+  const base = { subject: "数学", parentPath: "/", isDir: false, size: 4,
+    pinyinFull: "gaodengshuxue", pinyinAbbr: "gdsx" };
+  const nodes = [
+    { ...base, path: "/数学/讲义.pdf", name: "高等数学讲义" },
+    { ...base, path: "/数学", name: "高等数学", isDir: true },
+    { ...base, path: "/物理", name: "高等数学参考", subject: "物理" },
+  ] as Awaited<ReturnType<typeof harness.getFileList>>;
+  await db.replaceNodes(nodes);
+  await db.put("cached_files", { remotePath: "/数学/讲义.pdf", tier: "offline" });
+  const search = new WebServices(harness).searchBinding();
+  assert.equal((await search.searchLocal("gdsx 高等", "数学", false, 1))[0]?.path, "/数学");
+  const offline = await search.searchLocal("gaodeng", "", true, 100);
+  assert.equal(offline.length, 1);
+  assert.equal(offline[0]?.path, "/数学/讲义.pdf");
+  await db.replaceNodes(nodes.slice(2));
+  assert.equal((await search.searchLocal("gdsx 高等", "数学", false, 100)).length, 0);
+});
