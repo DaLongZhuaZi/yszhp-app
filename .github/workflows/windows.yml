@@ -9,7 +9,7 @@ name: Windows app build
 # Build command (verified against mygo v0.10.0 source, cmd/mygo/build.go):
 #   mygo build -platform windows/amd64
 # Output: build/windows-amd64/yszhp.exe (+ NSIS installer
-# yszhp-setup-0.0.7-amd64.exe when makensis is present; the exe is the
+# yszhp-setup-0.0.8-amd64.exe when makensis is present; the exe is the
 # artifact, the installer is a byproduct and is not uploaded here).
 on:
   push:
