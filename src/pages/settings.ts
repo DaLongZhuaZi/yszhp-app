@@ -18,18 +18,18 @@
 //                    are produced by M5's companion PDF downloads
 //                    (Mirror.DownloadPreview); offline (L3) rows are
 //                    never evicted by it.
-//   mirror_node      dl/us1, default dl. Applied with
+//   mirror_node      dl/h1/us1, default dl. Applied with
 //                    Mirror.setPreferredNode: new downloads try the
 //                    chosen node first, the rest follow the
 //                    authoritative chain dl → h1 → us1 → sz1 (h1
-//                    shares dl's box and stays glued right after dl;
-//                    sz1 is slowest and last). Only dl/us1 are
-//                    offered as preferences; h1/sz1 are never first
-//                    choices. Running downloads are unaffected. No
-//                    live health numbers exist behind this choice, so
-//                    none are shown. The index fetch (internal/index)
-//                    has its own dl-first order and is not reordered
-//                    here.
+//                    shares dl's box and stays glued right after dl
+//                    when another node is preferred; sz1 is slowest
+//                    and last). Only dl/h1/us1 are offered as
+//                    preferences; sz1 is never a first choice.
+//                    Running downloads are unaffected. No live health
+//                    numbers exist behind this choice, so none are
+//                    shown. The index fetch (internal/index) has its
+//                    own dl-first order and is not reordered here.
 //
 // Account section: login is unavailable (M2, source station shut
 // down), so a guest snapshot is shown as "未登录（主站已停服，登录不
@@ -60,7 +60,7 @@ export const DEFAULT_THEME: ThemeChoice = "system";
 export const L2_LIMIT_OPTIONS_MB = [500, 1024, 2048, 5120] as const;
 export const DEFAULT_L2_LIMIT_MB = 1024;
 
-export type MirrorNode = "dl" | "us1";
+export type MirrorNode = "dl" | "h1" | "us1";
 export const DEFAULT_MIRROR_NODE: MirrorNode = "dl";
 
 const MB = 1024 * 1024;
@@ -111,7 +111,7 @@ export async function applySavedSettings(): Promise<void> {
   }
   try {
     const node = await System.getSetting(MIRROR_NODE_KEY);
-    if (node === "dl" || node === "us1") await Mirror.setPreferredNode(node);
+    if (node === "dl" || node === "h1" || node === "us1") await Mirror.setPreferredNode(node);
   } catch {
     // Keep the dl-first default.
   }
@@ -239,12 +239,13 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   // ---- Mirror node ----
   const nodeSec = createSection(
     "镜像节点",
-    "默认 dl。切换后新下载优先走所选节点，其余节点按 dl → h1 → us1 → sz1 顺序备用（h1 与 dl 同机、紧跟 dl；sz1 最慢、排最后）；进行中的下载不受影响。不展示节点实时健康状态。",
+    "默认 dl。切换后新下载优先走所选节点，其余节点按 dl → h1 → us1 → sz1 顺序备用（h1 与 dl 同机；sz1 最慢、排最后）；进行中的下载不受影响。不展示节点实时健康状态。",
   );
   let node: MirrorNode = DEFAULT_MIRROR_NODE;
   const nodeGroup = createOptionGroup<MirrorNode>(
     [
       { value: "dl", label: "dl（华为）" },
+      { value: "h1", label: "h1（华为）" },
       { value: "us1", label: "us1（美国 ECS）" },
     ],
     (n) => void onNode(n),
@@ -490,7 +491,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
     }
     try {
       const raw = await System.getSetting(MIRROR_NODE_KEY);
-      node = raw === "dl" || raw === "us1" ? raw : DEFAULT_MIRROR_NODE;
+      node = raw === "dl" || raw === "h1" || raw === "us1" ? raw : DEFAULT_MIRROR_NODE;
     } catch {
       node = DEFAULT_MIRROR_NODE;
     }

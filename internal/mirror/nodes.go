@@ -4,11 +4,12 @@
 // try-order changes, never the retry/backoff rules.
 //
 // The chain is the four S1 nodes dl → h1 → us1 → sz1. The user
-// preference only ever picks between dl and us1: h1 shares dl's box
-// (preferring it is meaningless) and stays glued right after dl, and
-// sz1 is the slowest node (3M) and is never a preferred first try.
-// There is no live health data behind the choice, so the settings
-// page shows no health numbers.
+// preference picks between dl, h1 and us1 (h1 added 2026-12-09, user
+// approved 2026-12-09 22:06; h1 shares dl's box and stays glued
+// right after dl when another node is preferred); sz1 is the slowest
+// node (3M) and is never a preferred first try. There is no live
+// health data behind the choice, so the settings page shows no
+// health numbers.
 package mirror
 
 import "fmt"
@@ -41,26 +42,26 @@ func nodeBase(node string) (string, bool) {
 
 // SetPreferredNode reorders the node try-order so the named node is
 // tried first by every download attempt started afterwards; attempts
-// already running keep the order they started with. Only "dl" and
-// "us1" may be preferred: preferring us1 yields
-// us1 → dl → h1 → sz1 (h1 stays glued right after dl), preferring dl
-// restores the authoritative dl → h1 → us1 → sz1. "h1" and "sz1" are
-// rejected as preferences (h1 shares dl's box, sz1 is the slowest
-// node) and the order is left unchanged. An unknown node id is
-// likewise rejected. The choice itself is persisted by the caller
-// (Preferences key mirror_node); main.ts re-applies the stored value
-// at startup.
+// already running keep the order they started with. Only "dl", "h1"
+// and "us1" may be preferred: preferring us1 yields
+// us1 → dl → h1 → sz1 (h1 stays glued right after dl), preferring h1
+// yields h1 → dl → us1 → sz1, preferring dl restores the
+// authoritative dl → h1 → us1 → sz1. "sz1" is rejected as a
+// preference (slowest node) and the order is left unchanged. An
+// unknown node id is likewise rejected. The choice itself is
+// persisted by the caller (Preferences key mirror_node); main.ts
+// re-applies the stored value at startup.
 //
 // The order is snapshotted under mu by downloadAttempt
 // (transport.go), so a reorder racing a starting attempt can only
 // pick one of the two orders, never a torn one.
 func (s *Service) SetPreferredNode(node string) error {
-	if node != NodeDL && node != NodeUS1 {
-		return fmt.Errorf("mirror: unknown or non-preferred node %q (want dl or us1)", node)
+	if node != NodeDL && node != NodeH1 && node != NodeUS1 {
+		return fmt.Errorf("mirror: unknown or non-preferred node %q (want dl, h1 or us1)", node)
 	}
 	base, ok := nodeBase(node)
 	if !ok {
-		return fmt.Errorf("mirror: unknown node %q (want dl or us1)", node)
+		return fmt.Errorf("mirror: unknown node %q (want dl, h1 or us1)", node)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

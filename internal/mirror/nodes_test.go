@@ -107,10 +107,23 @@ func TestSetPreferredNodeOrder(t *testing.T) {
 	}
 	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
 
-	// Only dl/us1 may be preferred: h1 (same box as dl) and sz1
-	// (slowest node) are rejected as preferences, as are unknown ids,
-	// and the order is unchanged.
-	for _, bad := range []string{"", "h1", "sz1", "DL", "us2", "dl.superterra.online:7443"} {
+	// Prefer h1 (user approved 2026-12-09 22:06): h1 first, the rest
+	// keep the authoritative chain order.
+	if err := svc.SetPreferredNode("h1"); err != nil {
+		t.Fatalf("SetPreferredNode(h1): %v", err)
+	}
+	sameOrder(t, svc.nodeOrder(), []string{H1Node, PrimaryNode, FallbackNode, SZ1Node})
+
+	// Back to dl restores the authoritative order.
+	if err := svc.SetPreferredNode("dl"); err != nil {
+		t.Fatalf("SetPreferredNode(dl): %v", err)
+	}
+	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
+
+	// Only dl/h1/us1 may be preferred: sz1 (slowest node) is
+	// rejected as a preference, as are unknown ids, and the order is
+	// unchanged.
+	for _, bad := range []string{"", "sz1", "DL", "us2", "dl.superterra.online:7443"} {
 		if err := svc.SetPreferredNode(bad); err == nil {
 			t.Errorf("SetPreferredNode(%q) returned nil error", bad)
 		}
