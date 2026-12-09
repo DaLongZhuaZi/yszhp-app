@@ -41,8 +41,16 @@ import (
 // Format is the only index format this build accepts.
 const Format = "yszhp-mirror-index"
 
-// Version is the only index version this build accepts.
+// Version is the baseline index version (the first merged snapshot
+// carries version 1). Merged snapshots carry version = the max delta
+// sequence, so any version >= Version is accepted (see MaxVersion).
 const Version = 1
+
+// MaxVersion is the largest index version accepted. Anything above it
+// is treated as corrupt or future data, not a real snapshot: a merged
+// snapshot grows by one per delta segment, so a sane version stays
+// far below this bound for years.
+const MaxVersion = 1_000_000
 
 // SyncMetaKey is the sync_meta key holding the generated_at of the
 // index currently in the local store.
@@ -138,7 +146,11 @@ func NewService(st store.Store, opts ...Option) *Service {
 
 // Validate rejects a document that must not be ingested: wrong format
 // or version, a count that disagrees with the entry list, or an entry
-// with an empty or absolute path.
+// with an empty or absolute path. Version is accepted as a range
+// [Version, MaxVersion]: merged snapshots carry version = the max
+// delta sequence, which grows past 1 after the second delta segment,
+// so a hard `version == 1` check would freeze the index at the old
+// snapshot. Versions 0 / negative / absurdly large are still rejected.
 func Validate(doc *Document) error {
 	if doc == nil {
 		return errors.New("index: document is nil")
@@ -146,8 +158,8 @@ func Validate(doc *Document) error {
 	if doc.Format != Format {
 		return fmt.Errorf("index: format = %q, want %q", doc.Format, Format)
 	}
-	if doc.Version != Version {
-		return fmt.Errorf("index: version = %d, want %d", doc.Version, Version)
+	if doc.Version < Version || doc.Version > MaxVersion {
+		return fmt.Errorf("index: version = %d, want %d..%d", doc.Version, Version, MaxVersion)
 	}
 	if doc.Count != len(doc.Entries) {
 		return fmt.Errorf("index: count = %d, want %d (entries)", doc.Count, len(doc.Entries))

@@ -69,7 +69,9 @@ func TestValidateRejects(t *testing.T) {
 		mut  func(*Document)
 	}{
 		{"bad format", func(d *Document) { d.Format = "other" }},
-		{"bad version", func(d *Document) { d.Version = 2 }},
+		{"version zero", func(d *Document) { d.Version = 0 }},
+		{"version negative", func(d *Document) { d.Version = -1 }},
+		{"version absurdly large", func(d *Document) { d.Version = MaxVersion + 1 }},
 		{"count mismatch", func(d *Document) { d.Count = 9 }},
 		{"empty path", func(d *Document) { d.Entries[0].Path = "" }},
 		{"absolute path", func(d *Document) { d.Entries[0].Path = "/中文类" }},
@@ -87,6 +89,34 @@ func TestValidateRejects(t *testing.T) {
 	}
 	if err := Validate(nil); err == nil {
 		t.Error("Validate(nil) must fail")
+	}
+}
+
+// TestValidateAcceptsVersionAtLeastOne is the S1 2-1 regression test:
+// merged snapshots carry version = max delta sequence, so version 2
+// (and any later version up to MaxVersion) must validate, while 0 /
+// negative versions are still rejected.
+func TestValidateAcceptsVersionAtLeastOne(t *testing.T) {
+	base := loadFixture(t)
+	for _, v := range []int{1, 2, 100, MaxVersion} {
+		doc := *base
+		entries := make([]Entry, len(base.Entries))
+		copy(entries, base.Entries)
+		doc.Entries = entries
+		doc.Version = v
+		if err := Validate(&doc); err != nil {
+			t.Errorf("version %d: Validate must pass, got %v", v, err)
+		}
+	}
+	for _, v := range []int{0, -1, MaxVersion + 1} {
+		doc := *base
+		entries := make([]Entry, len(base.Entries))
+		copy(entries, base.Entries)
+		doc.Entries = entries
+		doc.Version = v
+		if err := Validate(&doc); err == nil {
+			t.Errorf("version %d: Validate must fail", v)
+		}
 	}
 }
 
