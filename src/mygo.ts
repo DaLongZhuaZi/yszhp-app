@@ -26,6 +26,29 @@ export interface CachedFile {
   remoteHasUpdate: boolean;
 }
 
+export interface CapabilityResponse {
+  url: string;
+  token: string;
+  expires_at: number;
+}
+
+export interface CollectionSummary {
+  id: number;
+  title: string;
+  created_at: number;
+}
+
+export interface CollectionsResponse {
+  items: CollectionSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface CreateCollectionResponse {
+  collection_id: number;
+}
+
 /**
  * DownloadProgress is the download-progress event payload (design prep
  * §3). Seq is monotonically increasing per task within a process run.
@@ -71,6 +94,27 @@ export interface Favorite {
   createdAt: number;
 }
 
+export interface FavoriteItem {
+  id: number;
+  title: string;
+  subject: string | null;
+  tags: string[];
+  size: number;
+  ext: string;
+  source: string;
+  version: number;
+  created_at: number;
+}
+
+export interface FavoritesResponse {
+  items: FavoriteItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export type FlexID = string;
+
 /**
  * FsItem is one directory entry. It keeps the M1 shape (the fields
  * the frontend renders); remote-only fields (Sign/Thumb/RawURL) are
@@ -88,6 +132,13 @@ export interface FsItem {
   hashInfo: string;
   rawUrl?: string;
   parentPath?: string;
+  fileId?: number;
+  source?: string;
+  tags?: string[];
+  blobSha256?: string;
+  title?: string;
+  companionHas?: boolean;
+  companionPublicPath?: string;
 }
 
 export interface FsNode {
@@ -105,6 +156,14 @@ export interface FsNode {
   pinyinFull: string;
   pinyinAbbr: string;
   cachedAt: string;
+  fileId: number;
+  source: string;
+  tags?: string[];
+  blobSha256?: string;
+  title?: string;
+  companionHas: boolean;
+  companionSha256?: string;
+  companionPublicPath?: string;
 }
 
 /** ListResult is one (possibly multi-page) directory listing. */
@@ -113,6 +172,21 @@ export interface ListResult {
   total: number;
   readme: string;
   header: string;
+}
+
+export interface OwnUpload {
+  file_id: number;
+  title: string;
+  status: string;
+  reject_reason: string;
+  created_at: number;
+}
+
+export interface OwnUploadsResponse {
+  items: OwnUpload[];
+  total: number;
+  page: number;
+  page_size: number;
 }
 
 /**
@@ -139,6 +213,15 @@ export interface PreparedFile {
   downloaded: boolean;
 }
 
+/** PreviewResult is returned by PreviewFile when a companion PDF is ready. */
+export interface PreviewResult {
+  fileId: number;
+  url: string;
+  token: string;
+  expiresAt: number;
+  publicPath?: string;
+}
+
 /** Progress is the update-progress event payload (download-progress style). */
 export interface Progress {
   downloadedBytes: number;
@@ -163,6 +246,15 @@ export interface RecentItem {
   lastOpenedAt: number;
   lastPage: number;
   totalPages: number;
+}
+
+export interface RegisterResponse {
+  user_id: FlexID;
+  email_verification_required: boolean;
+}
+
+export interface ReportResponse {
+  report_id: number;
 }
 
 /**
@@ -237,6 +329,12 @@ export interface StorageInfo {
   freeBytes: number;
 }
 
+/** ToggleFavoriteResult reports the resulting favorite state for fileID. */
+export interface ToggleFavoriteResult {
+  fileId: number;
+  favorited: boolean;
+}
+
 /** UpdateInfo is what CheckForUpdate returns for a newer version. */
 export interface UpdateInfo {
   version: string;
@@ -260,6 +358,38 @@ export interface UpdateInfo {
    */
   currentVersion: string;
   currentVersionCode: number;
+}
+
+/** UploadOptions configures UploadFile. */
+export interface UploadOptions {
+  filename?: string;
+  concurrency?: number;
+  pollIntervalMs?: number;
+  pollTimeoutSeconds?: number;
+  resumeUploadId?: string;
+}
+
+/** UploadProgress is emitted on the "upload-progress" mygo event channel. */
+export interface UploadProgress {
+  sessionKey: string;
+  uploadId: string;
+  filename: string;
+  uploadedBytes: number;
+  totalBytes: number;
+  completedChunks: number;
+  totalChunks: number;
+  /** "hashing" | "uploading" | "completing" | "polling" | "done" */
+  phase: string;
+}
+
+/** UploadResult summarizes a completed or deduplicated upload. */
+export interface UploadResult {
+  fileId: number;
+  status: string;
+  rejectReason?: string;
+  duplicate?: boolean;
+  existingUrl?: string;
+  message?: string;
 }
 
 /** UserInfo mirrors OpenList /api/me (openlist_client.dart OpenListUserInfo). */
@@ -351,15 +481,7 @@ export const Mirror = {
   resume: bind<[string], void>("Mirror.Resume", (taskID: string) => [taskID]),
   /**
    * SetPreferredNode reorders the node try-order so the named node is
-   * tried first by every download attempt started afterwards; attempts
-   * already running keep the order they started with. An unknown node
-   * id is rejected and the order is left unchanged. The choice itself
-   * is persisted by the caller (Preferences key mirror_node); main.ts
-   * re-applies the stored value at startup.
-   *
-   * The order is snapshotted under mu by downloadAttempt
-   * (transport.go), so a reorder racing a starting attempt can only
-   * pick one of the two orders, never a torn one.
+   * tried first by every download attempt started afterwards.
    */
   setPreferredNode: bind<[string], void>("Mirror.SetPreferredNode", (node: string) => [node]),
 } as const;
@@ -530,11 +652,7 @@ export const Auth = {
   ensureFreshToken: bind<[], void>("Auth.EnsureFreshToken", () => []),
   /** GetMe returns the /api/me user info. */
   getMe: bind<[], UserInfo>("Auth.GetMe", () => []),
-  /**
-   * Login refuses new logins in M2: the source station is shut down
-   * (see ErrLoginUnavailable). No request is made and no credential is
-   * stored. Use Service.Login only if the source station returns.
-   */
+  /** Login runs S2 login when apiclient is wired, else rejects new OpenList logins. */
   login: bind<[string, string], AuthState>("Auth.Login", (username: string, password: string) => [username, password]),
   /** Logout clears credentials and returns to guest mode. */
   logout: bind<[], void>("Auth.Logout", () => []),
@@ -601,6 +719,29 @@ export const Search = {
   searchRemote: bind<[string, string, number, number], SearchResultItem[]>("Search.SearchRemote", (query: string, parent: string, page: number, perPage: number) => [query, parent, page, perPage]),
 } as const;
 
+/** Service orchestrates client operations above apiclient/auth/store. */
+export const Harness = {
+  addCollectionItem: bind<[number, number], void>("Harness.AddCollectionItem", (collectionID: number, fileID: number) => [collectionID, fileID]),
+  changePassword: bind<[string, string], void>("Harness.ChangePassword", (oldPassword: string, newPassword: string) => [oldPassword, newPassword]),
+  createCollection: bind<[string], CreateCollectionResponse | null>("Harness.CreateCollection", (title: string) => [title]),
+  getCollections: bind<[number, number], CollectionsResponse | null>("Harness.GetCollections", (page: number, pageSize: number) => [page, pageSize]),
+  getFavorites: bind<[number, number], FavoritesResponse | null>("Harness.GetFavorites", (page: number, pageSize: number) => [page, pageSize]),
+  getFileList: bind<[boolean], FsNode[]>("Harness.GetFileList", (forceRefresh: boolean) => [forceRefresh]),
+  getMyUploads: bind<[number, number], OwnUploadsResponse | null>("Harness.GetMyUploads", (page: number, pageSize: number) => [page, pageSize]),
+  getSession: bind<[], AuthState>("Harness.GetSession", () => []),
+  login: bind<[string, string], AuthState>("Harness.Login", (email: string, password: string) => [email, password]),
+  logout: bind<[], void>("Harness.Logout", () => []),
+  previewFile: bind<[number], PreviewResult | null>("Harness.PreviewFile", (fileID: number) => [fileID]),
+  refresh: bind<[], AuthState>("Harness.Refresh", () => []),
+  register: bind<[string, string], RegisterResponse | null>("Harness.Register", (email: string, password: string) => [email, password]),
+  reportFile: bind<[number, string], ReportResponse | null>("Harness.ReportFile", (fileID: number, reason: string) => [fileID, reason]),
+  shareFile: bind<[number, number], CapabilityResponse | null>("Harness.ShareFile", (fileID: number, ttlMinutes: number) => [fileID, ttlMinutes]),
+  toggleFavorite: bind<[number], ToggleFavoriteResult | null>("Harness.ToggleFavorite", (fileID: number) => [fileID]),
+  uploadFile: bind<[string, UploadOptions], UploadResult | null>("Harness.UploadFile", (localPath: string, opts: UploadOptions) => [localPath, opts]),
+  verify: bind<[string, string], void>("Harness.Verify", (email: string, code: string) => [email, code]),
+  verifyResend: bind<[string], void>("Harness.VerifyResend", (email: string) => [email]),
+} as const;
+
 /**
  * PreferencesStore is the minimal System binding: settings + search
  * history persistence only, no other methods.
@@ -662,6 +803,7 @@ export const events = {
    * `mygo generate` includes it.
    */
   downloadProgress: event<DownloadProgress>("download-progress"),
+  uploadProgress: event<UploadProgress>("upload-progress"),
   /**
    * ProgressEvent is the Go-side progress event. Declared at package level
    * so `mygo generate` includes it (same pattern as Mirror's

@@ -40,6 +40,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"yszhp-mygo-spike/internal/apiclient"
 )
 
 // Key names for stored credentials. Identical to the Flutter build
@@ -226,6 +228,7 @@ type refreshCall struct {
 // facade so the token never becomes callable from TypeScript.
 type Service struct {
 	store            TokenStore
+	api              *apiclient.Client
 	httpClient       *http.Client
 	now              func() time.Time
 	preRefreshWindow time.Duration
@@ -281,7 +284,9 @@ func NewService(store TokenStore, opts ...Option) *Service {
 	for _, o := range opts {
 		o(s)
 	}
-	if saved, err := store.Get(KeyOpenListBase); err == nil && strings.TrimSpace(saved) != "" {
+	if s.api != nil {
+		s.RestoreV2Session()
+	} else if saved, err := store.Get(KeyOpenListBase); err == nil && strings.TrimSpace(saved) != "" {
 		s.baseURL = strings.TrimRight(strings.TrimSpace(saved), "/")
 	}
 	return s
@@ -686,21 +691,35 @@ type API struct {
 // NewAPI wraps svc for mygo.Bind.
 func NewAPI(svc *Service) *API { return &API{svc: svc} }
 
-// Login refuses new logins in M2: the source station is shut down
-// (see ErrLoginUnavailable). No request is made and no credential is
-// stored. Use Service.Login only if the source station returns.
+// Login runs S2 login when apiclient is wired, else rejects new OpenList logins.
 func (a *API) Login(ctx context.Context, username, password string) (AuthState, error) {
+	if a.svc.api != nil {
+		return a.svc.LoginV2(ctx, username, password)
+	}
 	return AuthState{}, ErrLoginUnavailable
 }
 
 // Logout clears credentials and returns to guest mode.
-func (a *API) Logout() error { return a.svc.Logout() }
+func (a *API) Logout() error {
+	if a.svc.api != nil {
+		return a.svc.LogoutV2(context.Background())
+	}
+	return a.svc.Logout()
+}
 
 // Status returns the current auth snapshot.
-func (a *API) Status() (AuthState, error) { return a.svc.Status() }
+func (a *API) Status() (AuthState, error) {
+	if a.svc.api != nil {
+		return a.svc.StatusV2()
+	}
+	return a.svc.Status()
+}
 
 // EnsureFreshToken refreshes the token when it expires within 2h.
 func (a *API) EnsureFreshToken(ctx context.Context) error {
+	if a.svc.api != nil {
+		return a.svc.EnsureFreshTokenV2(ctx)
+	}
 	return a.svc.EnsureFreshToken(ctx)
 }
 
