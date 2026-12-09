@@ -21,6 +21,8 @@ jobs:
         run: bun run typecheck
       - name: Web TS Harness tests
         run: bun run test:web
+      - name: Service Worker 缓存契约
+        run: node --test scripts/test-service-worker.mjs
       - name: Build standalone Web dist-web
         env:
           VITE_APP_KEY: ${{ secrets.MIRROR_APP_KEY }}
