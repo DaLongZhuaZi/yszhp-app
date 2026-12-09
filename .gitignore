@@ -1,5 +1,7 @@
 node_modules/
 /dist/
+/dist-web/
+/.tmp-web-test/
 /build/
 /.mygo/
 mygo_windows_*.syso

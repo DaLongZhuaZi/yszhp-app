@@ -1,0 +1,32 @@
+name: Web app check & build
+
+on:
+  push:
+    branches: [mygo-app, feat/client-alignment]
+  workflow_dispatch:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - run: bun install --frozen-lockfile
+      - name: TypeScript typecheck
+        run: bun run typecheck
+      - name: Web TS Harness tests
+        run: bun run test:web
+      - name: Build standalone Web dist-web
+        env:
+          VITE_APP_KEY: ${{ secrets.MIRROR_APP_KEY }}
+        run: bun run build:web-app
+      - name: Upload dist-web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yszhp-web-dist
+          path: dist-web/

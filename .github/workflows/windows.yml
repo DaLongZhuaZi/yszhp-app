@@ -13,7 +13,7 @@ name: Windows app build
 # artifact, the installer is a byproduct and is not uploaded here).
 on:
   push:
-    branches: [mygo-app]
+    branches: [mygo-app, feat/client-alignment]
   workflow_dispatch:
 
 jobs:

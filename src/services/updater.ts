@@ -21,7 +21,7 @@ import {
   type Progress,
   type Status,
   type UpdateInfo,
-} from "../mygo";
+} from "../platform/bridge";
 
 export type { Progress, Status, UpdateInfo };
 

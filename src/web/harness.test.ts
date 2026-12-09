@@ -1,0 +1,209 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { WebAPIClient, type FetchLike } from "./apiclient";
+import { WebDB } from "./db";
+import { ERR_NEEDS_LOGIN, ERR_NO_COMPANION_PDF, MAX_REFRESH_AGE_MS, WebHarness, type FileLike } from "./harness";
+
+function jsonResp(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
+
+function makeFakeFile(name: string, data: Uint8Array): FileLike {
+  return {
+    name,
+    size: data.byteLength,
+    slice(start = 0, end = data.byteLength) {
+      const copy = new Uint8Array(data.slice(start, end));
+      return {
+        arrayBuffer: async () => copy.buffer,
+      };
+    },
+    arrayBuffer: async () => new Uint8Array(data).buffer,
+  };
+}
+
+test("WebHarness index fetch terminates on gateway 404 and falls back on 5xx", async () => {
+  const sampleDoc = {
+    format: "yszhp-mirror-index",
+    version: 3,
+    generated_at: "2026-12-10T01:30:00Z",
+    count: 2,
+    total_bytes: 1024,
+    entries: [
+      {
+        path: "高数/讲义.docx",
+        name: "讲义.docx",
+        parent: "高数",
+        subject: "高数",
+        ext: "docx",
+        size: 1024,
+        mtime: 1796800000,
+        is_dir: false,
+        file_id: 21,
+        source: "community",
+        companion: { has: true, sha256: "a".repeat(64), public_path: "/dl/community/_preview/21/1.pdf" },
+      },
+      {
+        path: "高数/无预览.pptx",
+        name: "无预览.pptx",
+        parent: "高数",
+        subject: "高数",
+        ext: "pptx",
+        size: 512,
+        mtime: 1796800001,
+        is_dir: false,
+        file_id: 22,
+        source: "community",
+        companion: { has: false },
+      },
+    ],
+  };
+
+  let directHits = 0;
+  const fetch404: FetchLike = async (url) => {
+    if (url.includes("gw.test")) return jsonResp(404, { error: "not_found" });
+    directHits++;
+    return jsonResp(200, sampleDoc);
+  };
+  const h404 = new WebHarness({
+    fetchImpl: fetch404,
+    gatewayIndexUrl: "https://gw.test/index.json",
+    indexUrls: ["https://gw.test/index.json", "https://dl.test/index.json"],
+  });
+  await assert.rejects(() => h404.getFileList(true), /404 \(terminal\)/);
+  assert.equal(directHits, 0);
+
+  let gwHits = 0;
+  const fetch502: FetchLike = async (url) => {
+    if (url.includes("gw.test")) {
+      gwHits++;
+      return jsonResp(502, { error: "bad_gateway" });
+    }
+    directHits++;
+    return jsonResp(200, sampleDoc);
+  };
+  const h502 = new WebHarness({
+    fetchImpl: fetch502,
+    gatewayIndexUrl: "https://gw.test/index.json",
+    indexUrls: ["https://gw.test/index.json", "https://dl.test/index.json"],
+  });
+  const list = await h502.getFileList(true);
+  assert.equal(gwHits, 1);
+  assert.equal(directHits, 1);
+  assert.equal(list.length, 2);
+  assert.equal(list[0]!.fileId, 21);
+  assert.equal(list[0]!.companionHas, true);
+  assert.equal(list[1]!.companionHas, false);
+});
+
+test("WebHarness S2 auth 90-day ceiling, preview gating, and chunked upload retry", async () => {
+  let clockMs = Date.UTC(2026, 11, 10, 2, 0, 0);
+  let chunk0Attempt = 0;
+  let refreshCount = 0;
+  let previewTokenHits = 0;
+  let pollCount = 0;
+  const receivedChunks = new Map<number, number>();
+
+  const fetchMock: FetchLike = async (url, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "POST" && url.endsWith("/auth/login")) {
+      return jsonResp(200, { token: "tok-1", expires_in: 7200, refresh_token: "ref-1" });
+    }
+    if (method === "POST" && url.endsWith("/auth/refresh")) {
+      refreshCount++;
+      return jsonResp(200, { token: `tok-${refreshCount + 1}`, expires_in: 7200, refresh_token: "ref-2" });
+    }
+    if (method === "POST" && url.endsWith("/tokens/preview")) {
+      previewTokenHits++;
+      return jsonResp(201, { url: "https://api.superterra.online:7443/dl/community/_preview/21/1.pdf?token=pt", token: "pt", expires_at: 1800000000 });
+    }
+    if (method === "POST" && url.endsWith("/uploads")) {
+      return jsonResp(201, { upload_id: "up-web-1", chunk_size: 1024 });
+    }
+    if (method === "PUT" && url.includes("/uploads/up-web-1/chunks/")) {
+      const idx = Number(url.split("/").pop());
+      if (idx === 0) {
+        chunk0Attempt++;
+        if (chunk0Attempt === 1) return jsonResp(401, { error: "unauthorized", message: "expired" });
+        if (chunk0Attempt === 2) return jsonResp(429, { error: "rate_limited", message: "wait" }, { "Retry-After": "1" });
+      }
+      const len = (init?.body as ArrayBuffer)?.byteLength ?? 0;
+      receivedChunks.set(idx, len);
+      return jsonResp(200, { received: receivedChunks.size });
+    }
+    if (method === "POST" && url.endsWith("/uploads/up-web-1/complete")) {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      assert.equal("companion_upload_id" in parsed, false);
+      return jsonResp(201, { file_id: 99, status: "pending" });
+    }
+    if (method === "GET" && url.includes("/uploads/mine")) {
+      pollCount++;
+      const status = pollCount >= 2 ? "rejected" : "pending";
+      return jsonResp(200, {
+        items: [{ file_id: 99, title: "slides.pptx", status, reject_reason: status === "rejected" ? "无实质内容" : "", created_at: 1700000000 }],
+        total: 1,
+        page: 1,
+        page_size: 50,
+      });
+    }
+    if (method === "POST" && url.endsWith("/files/21/share")) {
+      return jsonResp(201, { url: "https://api.superterra.online:7443/dl/a?token=s", token: "s", expires_at: 1800000000 });
+    }
+    if (method === "POST" && url.endsWith("/files/21/report")) {
+      return jsonResp(201, { report_id: 3 });
+    }
+    return jsonResp(404, { error: "not_found" });
+  };
+
+  const db = new WebDB();
+  await db.replaceNodes([
+    {
+      path: "/高数/有预览.pptx", parentPath: "/高数", name: "有预览.pptx", size: 100, isDir: false,
+      subject: "高数", ext: "pptx", fingerprint: "", hashInfo: "", pinyinFull: "", pinyinAbbr: "",
+      cachedAt: "", fileId: 21, source: "community", companionHas: true, companionPublicPath: "/dl/community/_preview/21/1.pdf",
+    },
+    {
+      path: "/高数/无预览.docx", parentPath: "/高数", name: "无预览.docx", size: 100, isDir: false,
+      subject: "高数", ext: "docx", fingerprint: "", hashInfo: "", pinyinFull: "", pinyinAbbr: "",
+      cachedAt: "", fileId: 22, source: "community", companionHas: false,
+    },
+  ]);
+
+  const api = new WebAPIClient({ baseUrl: "https://api.test/api/v1", appKey: "k", fetchImpl: fetchMock });
+  const h = new WebHarness({
+    api,
+    db,
+    fetchImpl: fetchMock,
+    now: () => clockMs,
+    sleep: async () => undefined,
+  });
+
+  await h.login("u@test.com", "Pass1234");
+  // Preview gating: file 22 without companion must throw without sending request.
+  await assert.rejects(() => h.previewFile(22), new RegExp(ERR_NO_COMPANION_PDF));
+  assert.equal(previewTokenHits, 0);
+
+  const prev = await h.previewFile(21);
+  assert.equal(prev.token, "pt");
+  assert.equal(previewTokenHits, 1);
+
+  const sh = await h.shareFile(21, 60);
+  assert.equal(sh.token, "s");
+  const rp = await h.reportFile(21, "广告");
+  assert.equal(rp.report_id, 3);
+
+  const fakePayload = new Uint8Array(2500).fill(65);
+  const upRes = await h.uploadFile(makeFakeFile("slides.pptx", fakePayload), { pollIntervalMs: 1, pollTimeoutSeconds: 5 });
+  assert.equal(upRes.fileId, 99);
+  assert.equal(upRes.status, "rejected");
+  assert.equal(upRes.rejectReason, "无实质内容");
+  assert.equal(refreshCount, 1);
+  assert.equal(receivedChunks.size, 3);
+
+  // Exceed 90-day ceiling forces re-login.
+  clockMs += MAX_REFRESH_AGE_MS + 1000;
+  await assert.rejects(() => h.getMyUploads(1, 20), new RegExp(ERR_NEEDS_LOGIN));
+});

@@ -8,7 +8,7 @@
 // Search history (20 entries, key `search_history`, FIFO, latest first)
 // lives in the Preferences plugin through the System binding (Go-side
 // only, M0.5 verified); see internal/system/preferences.go.
-import { Search, System, type SearchResultItem } from "../mygo";
+import { Search, System, type SearchResultItem } from "../platform/bridge";
 import { catalogUrl, navigate, officeUrl, pdfUrl, replaceHash, searchUrl } from "../router";
 import { isOfficeDocument } from "./office-viewer";
 import { createFileRow, formatSize } from "../components/file-row";

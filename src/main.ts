@@ -14,6 +14,7 @@ import { renderOfficeViewerPage } from "./pages/office-viewer";
 import { applySavedSettings, renderSettingsPage } from "./pages/settings";
 import { renderStoragePage } from "./pages/storage";
 import { ensureLoggedIn } from "./components/login-dialog";
+import { isWebRuntime } from "./platform/bridge";
 
 const page = document.querySelector<HTMLElement>("#page")!;
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("#tabs button")];
@@ -97,3 +98,7 @@ onRouteChange(render);
 // Login gate: no token on first launch, or Auth reporting re-login is
 // needed, pops the login dialog. Rendering does not wait for it.
 void ensureLoggedIn();
+
+if (isWebRuntime() && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+}
