@@ -27,6 +27,11 @@ self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
     await saveShell(cache, await fetch(shell, { cache: "reload" }));
+    const keys = await caches.keys();
+    // 从旧版 cache-first (v1) 升级时立刻接管，避免旧页签和缓存被老版本锁死。
+    if (keys.includes(CACHE_PREFIX + "v1") && typeof self.skipWaiting === "function") {
+      await self.skipWaiting();
+    }
   })());
 });
 

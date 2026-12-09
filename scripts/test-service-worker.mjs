@@ -34,16 +34,19 @@ function fixture() {
     async keys() { return [...stores.keys()]; },
     async delete(name) { return stores.delete(name); },
   };
+  let skipWaitingCalls = 0;
   runInNewContext(code, {
     URL, Request, Response, caches, fetch: network,
     self: {
       registration: { scope: origin + "/" },
       clients: { async claim() {} },
+      async skipWaiting() { skipWaitingCalls++; },
       addEventListener(name, handler) { events.set(name, handler); },
     },
   });
   return {
     stores, caches,
+    get skipWaitingCalls() { return skipWaitingCalls; },
     setOnline(value) { online = value; },
     release(value) { version = value; },
     lifecycle(name) {
@@ -81,6 +84,7 @@ test("只清理本应用旧缓存，API、下载、索引和 Range 不拦截", a
   await sw.caches.open("unrelated");
   await sw.caches.open("yszhp-web-static-v1");
   await sw.lifecycle("install");
+  assert.equal(sw.skipWaitingCalls, 1);
   await sw.lifecycle("activate");
   assert.deepEqual([...sw.stores.keys()].sort(), ["unrelated", "yszhp-web-static-v2"]);
   for (const path of ["/api/v1/files", "/dl/a.pdf?token=x", "/index.json", "https://other.test/assets/a.js"]) {
