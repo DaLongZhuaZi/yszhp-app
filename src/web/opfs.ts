@@ -85,6 +85,51 @@ export class WebOPFS {
     await writable.close();
   }
 
+  async appendFile(remotePath: string, offset: number, chunk: Uint8Array<ArrayBuffer>): Promise<void> {
+    const key = this.normalized(remotePath);
+    const handle = await this.resolveFileHandle(key, true);
+    if (!handle) {
+      const prior = this.memFiles.get(key);
+      if ((prior?.length ?? 0) !== offset) throw new Error("暂存文件偏移已改变");
+      // 内存后备用于小文件和测试，避免无 OPFS 的浏览器累积大型文件。
+      if (offset + chunk.length > 16 * 1024 * 1024) throw new Error("浏览器不支持大文件离线存储");
+      const merged = new Uint8Array(offset + chunk.length);
+      if (prior) merged.set(prior);
+      merged.set(chunk, offset);
+      this.memFiles.set(key, merged);
+      return;
+    }
+    if ((await handle.getFile()).size !== offset) throw new Error("暂存文件偏移已改变");
+    const writer = await handle.createWritable({ keepExistingData: offset > 0 });
+    try {
+      await writer.write({ type: "write", position: offset, data: chunk });
+      await writer.close();
+    } catch (error) {
+      await writer.abort().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async promoteFile(part: string, remotePath: string): Promise<void> {
+    const source = await this.resolveFileHandle(part, false).catch(() => null);
+    if (!source) {
+      const bytes = this.memFiles.get(this.normalized(part));
+      if (!bytes) throw new Error("暂存文件不存在");
+      await this.writeFile(remotePath, bytes);
+      await this.deleteFile(part);
+      return;
+    }
+    const dest = await this.resolveFileHandle(remotePath, true);
+    if (!dest) throw new Error("浏览器存储不可用");
+    const file = await source.getFile();
+    await file.stream().pipeTo(await dest.createWritable());
+    const key = this.normalized(remotePath);
+    const previous = this.blobUrls.get(key);
+    if (previous) URL.revokeObjectURL(previous);
+    this.blobUrls.delete(key);
+    await this.deleteFile(part);
+  }
+
   async readFile(remotePath: string): Promise<Uint8Array | null> {
     const key = this.normalized(remotePath);
     const handle = await this.resolveFileHandle(key, false).catch(() => null);

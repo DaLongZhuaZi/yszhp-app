@@ -373,3 +373,56 @@ test("本地搜索保留拼音、多词匹配、排序与离线筛选", async ()
   await db.replaceNodes(nodes.slice(2));
   assert.equal((await search.searchLocal("gdsx 高等", "数学", false, 100)).length, 0);
 });
+
+test("中断后从已落盘的一 MiB 携带 If-Range 恢复下载", async () => {
+  const originalFetch = globalThis.fetch;
+  const first = new Uint8Array(1024 * 1024).fill(7);
+  const tail = new Uint8Array([8, 9]);
+  let initial = true;
+  let resumeRange = "";
+  let resumeValidator = "";
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).includes("api.superterra.online")) throw new Error("备用节点断网");
+    if (initial) {
+      initial = false;
+      let reads = 0;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (reads++ === 0) controller.enqueue(first);
+          else controller.error(new Error("网络中断"));
+        },
+      }), { headers: { ETag: '"fixture"', "Content-Length": String(first.length + tail.length) } });
+    }
+    const headers = new Headers(init?.headers);
+    resumeRange = headers.get("Range") ?? "";
+    resumeValidator = headers.get("If-Range") ?? "";
+    return new Response(tail, { status: 206, headers: {
+      ETag: '"fixture"', "Content-Range": `bytes ${first.length}-${first.length + 1}/${first.length + 2}`,
+    } });
+  };
+  try {
+    const services = new WebServices(new WebHarness());
+    const mirror = services.mirrorBinding();
+    const id = await mirror.download("课程/续传.pdf");
+    const waitStatus = async (status: string) => {
+      for (let i = 0; i < 60; i++) {
+        if ((await mirror.getTask(id)).status === status) return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal((await mirror.getTask(id)).status, status);
+    };
+    await waitStatus("failed");
+    assert.equal((await services.opfs.exists("课程/续传.pdf.part")).size, first.length);
+    await mirror.resume(id);
+    await waitStatus("completed");
+    assert.equal(resumeRange, `bytes=${first.length}-`);
+    assert.equal(resumeValidator, '"fixture"');
+    const file = await services.opfs.readFile("课程/续传.pdf");
+    assert.equal(file?.length, first.length + tail.length);
+    assert.equal(file?.[first.length - 1], 7);
+    assert.equal(file?.[first.length], 8);
+    assert.equal((await services.opfs.exists("课程/续传.pdf.part")).exists, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
