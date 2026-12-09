@@ -85,7 +85,10 @@ test("WebHarness index fetch terminates on gateway 404 and falls back on 5xx", a
     directHits++;
     return jsonResp(200, sampleDoc);
   };
+  const db = new WebDB();
+  assert.equal(await db.hasNodes(), false);
   const h502 = new WebHarness({
+    db,
     fetchImpl: fetch502,
     gatewayIndexUrl: "https://gw.test/index.json",
     indexUrls: ["https://gw.test/index.json", "https://dl.test/index.json"],
@@ -97,6 +100,10 @@ test("WebHarness index fetch terminates on gateway 404 and falls back on 5xx", a
   assert.equal(list[0]!.fileId, 21);
   assert.equal(list[0]!.companionHas, true);
   assert.equal(list[1]!.companionHas, false);
+  assert.equal(await db.hasNodes(), true);
+  const children = await db.listChildren(list[0]!.parentPath);
+  assert.equal(children.some((node) => node.fileId === 21), true);
+  assert.equal((await db.listChildren("/不存在")).length, 0);
 });
 
 test("WebHarness S2 auth 90-day ceiling, preview gating, and chunked upload retry", async () => {

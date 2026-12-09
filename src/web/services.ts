@@ -145,14 +145,14 @@ export class WebServices {
     return {
       listDirectory: async (path: string, page: number, perPage: number): Promise<ListResult> => {
         const normalized = this.normalizePath(path);
-        const existing = await this.db.getAll<FsNode>("fs_nodes");
-        if (existing.length === 0) {
+        let children = await this.db.listChildren(normalized);
+        if (children.length === 0 && !(await this.db.hasNodes())) {
           await this.harness.syncIndex(false).catch(() => undefined);
+          children = await this.db.listChildren(normalized);
         }
-        const all = await this.db.getAll<FsNode>("fs_nodes");
-        const children = all
-          .filter((n) => n.parentPath === normalized)
-          .sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name)));
+        children.sort((a, b) =>
+          a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name),
+        );
         const mapped = children.map((n) => this.toFsItem(n, normalized));
         const total = mapped.length;
         let items = mapped;

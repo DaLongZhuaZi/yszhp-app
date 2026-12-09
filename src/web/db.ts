@@ -10,7 +10,7 @@ import type {
 } from "../mygo";
 
 const DB_NAME = "yszhp_web_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export type StoreName =
   | "fs_nodes"
@@ -68,8 +68,17 @@ export class WebDB {
               db.createObjectStore(s.name, { keyPath: s.keyPath });
             }
           }
+          const nodes = req.transaction!.objectStore("fs_nodes");
+          if (!nodes.indexNames.contains("by_parent")) nodes.createIndex("by_parent", "parentPath");
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => {
+            db.close();
+            this.idbPromise = null;
+          };
+          resolve(db);
+        };
         req.onerror = () => resolve(null);
       });
     }
@@ -146,6 +155,30 @@ export class WebDB {
       const tx = db.transaction(store, "readonly");
       const req = tx.objectStore(store).getAll();
       req.onsuccess = () => resolve((req.result as T[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async hasNodes(): Promise<boolean> {
+    const db = await this.openIDB();
+    if (!db) return this.memStore("fs_nodes").size > 0;
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("fs_nodes").objectStore("fs_nodes").count();
+      req.onsuccess = () => resolve(req.result > 0);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async listChildren(parentPath: string): Promise<FsNode[]> {
+    const db = await this.openIDB();
+    if (!db) {
+      return ([...this.memStore("fs_nodes").values()] as FsNode[])
+        .filter((node) => node.parentPath === parentPath);
+    }
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("fs_nodes").objectStore("fs_nodes")
+        .index("by_parent").getAll(IDBKeyRange.only(parentPath));
+      req.onsuccess = () => resolve(req.result as FsNode[]);
       req.onerror = () => reject(req.error);
     });
   }
