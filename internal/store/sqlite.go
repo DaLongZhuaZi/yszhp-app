@@ -23,7 +23,11 @@ const (
   subject TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '',
   fingerprint TEXT NOT NULL DEFAULT '', hash_info TEXT NOT NULL DEFAULT '',
   companion_pdf_path TEXT, pinyin_full TEXT NOT NULL DEFAULT '',
-  pinyin_abbr TEXT NOT NULL DEFAULT '', cached_at INTEGER NOT NULL)`
+  pinyin_abbr TEXT NOT NULL DEFAULT '', cached_at INTEGER NOT NULL,
+  file_id INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]', blob_sha256 TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '', companion_has INTEGER NOT NULL DEFAULT 0,
+  companion_sha256 TEXT NOT NULL DEFAULT '', companion_public_path TEXT NOT NULL DEFAULT '')`
 
 	schemaSyncMeta = `CREATE TABLE IF NOT EXISTS sync_meta (
   key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`
@@ -56,12 +60,13 @@ const (
 
 	schemaIdxParent             = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_parent ON fs_nodes(parent_path)`
 	schemaIdxSubject            = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_subject ON fs_nodes(subject)`
+	schemaIdxFileID             = `CREATE INDEX IF NOT EXISTS idx_fs_nodes_file_id ON fs_nodes(file_id)`
 	schemaIdxCachedFilesTierLRU = `CREATE INDEX IF NOT EXISTS idx_cached_files_tier_lru ON cached_files(tier, last_accessed_at)`
 )
 
-const fsNodeColumns = `path, parent_path, name, size, modified, is_dir, subject, ext, fingerprint, hash_info, companion_pdf_path, pinyin_full, pinyin_abbr, cached_at`
+const fsNodeColumns = `path, parent_path, name, size, modified, is_dir, subject, ext, fingerprint, hash_info, companion_pdf_path, pinyin_full, pinyin_abbr, cached_at, file_id, source, tags, blob_sha256, title, companion_has, companion_sha256, companion_public_path`
 
-const upsertNodeSQL = `INSERT OR REPLACE INTO fs_nodes(` + fsNodeColumns + `) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+const upsertNodeSQL = `INSERT OR REPLACE INTO fs_nodes(` + fsNodeColumns + `) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 const deleteFTSSQL = `DELETE FROM fs_nodes_fts WHERE path = ?`
 
@@ -128,6 +133,49 @@ func (s *SQLiteStore) createSchema(ctx context.Context) error {
 			return fmt.Errorf("store: schema: %w", err)
 		}
 	}
+	if err := s.migrateFSNodesColumns(ctx); err != nil {
+		return err
+	}
+	if _, err := s.db.Execute(ctx, schemaIdxFileID); err != nil {
+		return fmt.Errorf("store: schema file_id index: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLiteStore) migrateFSNodesColumns(ctx context.Context) error {
+	rows, err := s.db.Query(ctx, `PRAGMA table_info(fs_nodes)`)
+	if err != nil {
+		return fmt.Errorf("store: inspect fs_nodes columns: %w", err)
+	}
+	existing := make(map[string]bool, len(rows.Values))
+	for _, r := range rows.Values {
+		if len(r) > 1 {
+			if name, ok := r[1].(string); ok {
+				existing[name] = true
+			}
+		}
+	}
+	additions := []struct {
+		name string
+		ddl  string
+	}{
+		{"file_id", `ALTER TABLE fs_nodes ADD COLUMN file_id INTEGER NOT NULL DEFAULT 0`},
+		{"source", `ALTER TABLE fs_nodes ADD COLUMN source TEXT NOT NULL DEFAULT ''`},
+		{"tags", `ALTER TABLE fs_nodes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`},
+		{"blob_sha256", `ALTER TABLE fs_nodes ADD COLUMN blob_sha256 TEXT NOT NULL DEFAULT ''`},
+		{"title", `ALTER TABLE fs_nodes ADD COLUMN title TEXT NOT NULL DEFAULT ''`},
+		{"companion_has", `ALTER TABLE fs_nodes ADD COLUMN companion_has INTEGER NOT NULL DEFAULT 0`},
+		{"companion_sha256", `ALTER TABLE fs_nodes ADD COLUMN companion_sha256 TEXT NOT NULL DEFAULT ''`},
+		{"companion_public_path", `ALTER TABLE fs_nodes ADD COLUMN companion_public_path TEXT NOT NULL DEFAULT ''`},
+	}
+	for _, col := range additions {
+		if existing[col.name] {
+			continue
+		}
+		if _, err := s.db.Execute(ctx, col.ddl); err != nil {
+			return fmt.Errorf("store: migrate fs_nodes.%s: %w", col.name, err)
+		}
+	}
 	return nil
 }
 
@@ -144,6 +192,8 @@ func nodeArgs(n FsNode, cachedAt time.Time) []any {
 		n.Path, n.ParentPath, n.Name, n.Size, modified, n.IsDir,
 		n.Subject, n.Ext, n.Fingerprint, n.HashInfo, companion,
 		n.PinyinFull, n.PinyinAbbr, cachedAt.UnixMilli(),
+		n.FileID, n.Source, encodeTags(n.Tags), n.BlobSHA256,
+		n.Title, n.CompanionHas, n.CompanionSHA256, n.CompanionPublicPath,
 	}
 }
 
@@ -228,8 +278,8 @@ func (s *SQLiteStore) ReplaceAll(ctx context.Context, nodes []FsNode) error {
 }
 
 func parseFsNodeRow(row []any) (FsNode, error) {
-	if len(row) != 14 {
-		return FsNode{}, fmt.Errorf("store: fs_nodes row has %d columns, want 14", len(row))
+	if len(row) != 22 {
+		return FsNode{}, fmt.Errorf("store: fs_nodes row has %d columns, want 22", len(row))
 	}
 	str := func(v any) string {
 		switch t := v.(type) {
@@ -265,7 +315,15 @@ func parseFsNodeRow(row []any) (FsNode, error) {
 		Subject: str(row[6]), Ext: str(row[7]), Fingerprint: str(row[8]),
 		HashInfo: str(row[9]), CompanionPDFPath: companion,
 		PinyinFull: str(row[11]), PinyinAbbr: str(row[12]),
-		CachedAt: time.UnixMilli(num(row[13])).UTC(),
+		CachedAt:            time.UnixMilli(num(row[13])).UTC(),
+		FileID:              num(row[14]),
+		Source:              str(row[15]),
+		Tags:                decodeTags(str(row[16])),
+		BlobSHA256:          str(row[17]),
+		Title:               str(row[18]),
+		CompanionHas:        boolean(row[19]),
+		CompanionSHA256:     str(row[20]),
+		CompanionPublicPath: str(row[21]),
 	}, nil
 }
 
@@ -297,6 +355,38 @@ func (s *SQLiteStore) GetNode(ctx context.Context, path string) (FsNode, error) 
 		return FsNode{}, fmt.Errorf("%w: %s", ErrNodeNotFound, path)
 	}
 	return parseFsNodeRow(rows.Values[0])
+}
+
+func (s *SQLiteStore) GetNodeByFileID(ctx context.Context, fileID int64) (FsNode, error) {
+	if fileID <= 0 {
+		return FsNode{}, fmt.Errorf("%w: file_id=%d", ErrNodeNotFound, fileID)
+	}
+	rows, err := s.db.Query(ctx,
+		`SELECT `+fsNodeColumns+` FROM fs_nodes WHERE file_id = ? LIMIT 1`, fileID)
+	if err != nil {
+		return FsNode{}, err
+	}
+	if len(rows.Values) == 0 {
+		return FsNode{}, fmt.Errorf("%w: file_id=%d", ErrNodeNotFound, fileID)
+	}
+	return parseFsNodeRow(rows.Values[0])
+}
+
+func (s *SQLiteStore) ListAllNodes(ctx context.Context) ([]FsNode, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT `+fsNodeColumns+` FROM fs_nodes ORDER BY path ASC`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FsNode, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		n, err := parseFsNodeRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 func (s *SQLiteStore) SetSyncMeta(ctx context.Context, key, value string) error {

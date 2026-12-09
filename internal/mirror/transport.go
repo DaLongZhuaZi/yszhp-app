@@ -50,6 +50,10 @@ func (s *Service) downloadAttempt(t *DownloadTask) error {
 		case errors.Is(err, errPaused) || errors.Is(err, errCanceled):
 			return err
 		case errors.Is(err, errNodeFailed):
+			if s.gatewayNode != "" && strings.TrimSuffix(node, "/") == s.gatewayNode && errors.Is(err, errNotFound) {
+				// Gateway 404 is terminal: do not fall back to direct mirror nodes.
+				return fmt.Errorf("%w: %v", errNotFound, err)
+			}
 			if !errors.Is(err, errNotFound) {
 				allNotFound = false
 			}
@@ -137,7 +141,11 @@ const (
 // doRequest builds one mirror request: X-App-Key when configured (never
 // Referer), Range + If-Range when resuming.
 func (s *Service) doRequest(ctx context.Context, t *DownloadTask, node string, offset int64) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mirrorURL(node, t.RemotePath), nil)
+	reqPath := t.RemotePath
+	if s.sourceLookup != nil && s.sourceLookup(t.RemotePath) == "community" && !strings.HasPrefix(reqPath, "community/") {
+		reqPath = "community/" + reqPath
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mirrorURL(node, reqPath), nil)
 	if err != nil {
 		return nil, err
 	}

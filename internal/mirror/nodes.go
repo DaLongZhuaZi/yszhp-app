@@ -16,17 +16,20 @@ import "fmt"
 
 // Node IDs for the mirror_node setting and the node chain.
 const (
-	NodeDL  = "dl"
-	NodeH1  = "h1"
-	NodeUS1 = "us1"
-	NodeSZ1 = "sz1"
+	NodeGateway = "gateway"
+	NodeDL      = "dl"
+	NodeH1      = "h1"
+	NodeUS1     = "us1"
+	NodeSZ1     = "sz1"
 )
 
-// nodeBase maps a node id to its base URL. All four chain nodes are
+// nodeBase maps a node id to its base URL. All five chain nodes are
 // legal here; whether a node may be a user preference is decided by
 // SetPreferredNode, not by this map.
 func nodeBase(node string) (string, bool) {
 	switch node {
+	case NodeGateway:
+		return GatewayNode, true
 	case NodeDL:
 		return PrimaryNode, true
 	case NodeH1:
@@ -41,23 +44,10 @@ func nodeBase(node string) (string, bool) {
 }
 
 // SetPreferredNode reorders the node try-order so the named node is
-// tried first by every download attempt started afterwards; attempts
-// already running keep the order they started with. Only "dl", "h1"
-// and "us1" may be preferred: preferring us1 yields
-// us1 → dl → h1 → sz1 (h1 stays glued right after dl), preferring h1
-// yields h1 → dl → us1 → sz1, preferring dl restores the
-// authoritative dl → h1 → us1 → sz1. "sz1" is rejected as a
-// preference (slowest node) and the order is left unchanged. An
-// unknown node id is likewise rejected. The choice itself is
-// persisted by the caller (Preferences key mirror_node); main.ts
-// re-applies the stored value at startup.
-//
-// The order is snapshotted under mu by downloadAttempt
-// (transport.go), so a reorder racing a starting attempt can only
-// pick one of the two orders, never a torn one.
+// tried first by every download attempt started afterwards.
 func (s *Service) SetPreferredNode(node string) error {
-	if node != NodeDL && node != NodeH1 && node != NodeUS1 {
-		return fmt.Errorf("mirror: unknown or non-preferred node %q (want dl, h1 or us1)", node)
+	if node != NodeGateway && node != NodeDL && node != NodeH1 && node != NodeUS1 {
+		return fmt.Errorf("mirror: unknown or non-preferred node %q (want gateway, dl, h1 or us1)", node)
 	}
 	base, ok := nodeBase(node)
 	if !ok {

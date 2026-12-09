@@ -9,6 +9,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -22,20 +23,50 @@ import (
 // modified/cached_at are unix-millis in SQLite; companion_pdf_path is
 // nullable, hence *string.
 type FsNode struct {
-	Path             string     `json:"path"`
-	ParentPath       string     `json:"parentPath"`
-	Name             string     `json:"name"`
-	Size             int64      `json:"size"`
-	Modified         *time.Time `json:"modified,omitempty"`
-	IsDir            bool       `json:"isDir"`
-	Subject          string     `json:"subject"`
-	Ext              string     `json:"ext"`
-	Fingerprint      string     `json:"fingerprint"`
-	HashInfo         string     `json:"hashInfo"`
-	CompanionPDFPath *string    `json:"companionPdfPath,omitempty"`
-	PinyinFull       string     `json:"pinyinFull"`
-	PinyinAbbr       string     `json:"pinyinAbbr"`
-	CachedAt         time.Time  `json:"cachedAt"`
+	Path                string     `json:"path"`
+	ParentPath          string     `json:"parentPath"`
+	Name                string     `json:"name"`
+	Size                int64      `json:"size"`
+	Modified            *time.Time `json:"modified,omitempty"`
+	IsDir               bool       `json:"isDir"`
+	Subject             string     `json:"subject"`
+	Ext                 string     `json:"ext"`
+	Fingerprint         string     `json:"fingerprint"`
+	HashInfo            string     `json:"hashInfo"`
+	CompanionPDFPath    *string    `json:"companionPdfPath,omitempty"`
+	PinyinFull          string     `json:"pinyinFull"`
+	PinyinAbbr          string     `json:"pinyinAbbr"`
+	CachedAt            time.Time  `json:"cachedAt"`
+	FileID              int64      `json:"fileId"`
+	Source              string     `json:"source"`
+	Tags                []string   `json:"tags,omitempty"`
+	BlobSHA256          string     `json:"blobSha256,omitempty"`
+	Title               string     `json:"title,omitempty"`
+	CompanionHas        bool       `json:"companionHas"`
+	CompanionSHA256     string     `json:"companionSha256,omitempty"`
+	CompanionPublicPath string     `json:"companionPublicPath,omitempty"`
+}
+
+func encodeTags(tags []string) string {
+	if len(tags) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(tags)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func decodeTags(raw string) []string {
+	if raw == "" || raw == "[]" || raw == "null" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // SyncMeta is one row of sync_meta (index cursor / last-full-sync time /
@@ -79,6 +110,10 @@ type Store interface {
 	ListChildren(ctx context.Context, parentPath string) ([]FsNode, error)
 	// GetNode returns one node by full path.
 	GetNode(ctx context.Context, path string) (FsNode, error)
+	// GetNodeByFileID returns one node by server file_id.
+	GetNodeByFileID(ctx context.Context, fileID int64) (FsNode, error)
+	// ListAllNodes returns all indexed nodes ordered by path.
+	ListAllNodes(ctx context.Context) ([]FsNode, error)
 	// SetSyncMeta writes a sync_meta row (updated_at = now).
 	SetSyncMeta(ctx context.Context, key, value string) error
 	// GetSyncMeta reads a sync_meta row.
@@ -238,6 +273,37 @@ func (s *MemoryStore) GetNode(ctx context.Context, path string) (FsNode, error) 
 		return FsNode{}, fmt.Errorf("%w: %s", ErrNodeNotFound, path)
 	}
 	return n, nil
+}
+
+func (s *MemoryStore) GetNodeByFileID(ctx context.Context, fileID int64) (FsNode, error) {
+	if err := ctx.Err(); err != nil {
+		return FsNode{}, err
+	}
+	if fileID <= 0 {
+		return FsNode{}, fmt.Errorf("%w: file_id=%d", ErrNodeNotFound, fileID)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, n := range s.nodes {
+		if n.FileID == fileID {
+			return n, nil
+		}
+	}
+	return FsNode{}, fmt.Errorf("%w: file_id=%d", ErrNodeNotFound, fileID)
+}
+
+func (s *MemoryStore) ListAllNodes(ctx context.Context) ([]FsNode, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]FsNode, 0, len(s.nodes))
+	for _, n := range s.nodes {
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
 }
 
 func (s *MemoryStore) SetSyncMeta(ctx context.Context, key, value string) error {
