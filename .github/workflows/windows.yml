@@ -8,9 +8,9 @@ name: Windows app build
 # and the -H=windowsgui link both come from the Windows build itself).
 # Build command (verified against mygo v0.10.0 source, cmd/mygo/build.go):
 #   mygo build -platform windows/amd64
-# Output: build/windows-amd64/yszhp.exe (+ NSIS installer
-# yszhp-setup-0.0.7-amd64.exe when makensis is present; the exe is the
-# artifact, the installer is a byproduct and is not uploaded here).
+# Output: build/windows-amd64/ holds yszhp.exe, Sqlitecore.dll (must stay
+# next to the exe), icon.png and the NSIS installer
+# yszhp-setup-<version>-amd64.exe. The whole directory is uploaded.
 on:
   push:
     branches: [mygo-app]
@@ -63,9 +63,19 @@ jobs:
             throw ("exe does not start with MZ magic: 0x{0:X2} 0x{1:X2}" -f $magic[0], $magic[1])
           }
           Write-Host "MZ magic OK"
-      - name: Upload exe
+      - name: Verify native SQLite library is next to the exe
+        # The exe loads Sqlitecore.dll from its own directory at runtime;
+        # without it the local index, search and offline library are all
+        # unavailable ("Sqlitecore.dll is missing from the app"). Uploading
+        # yszhp.exe alone produced exactly that broken artifact.
+        shell: pwsh
+        run: |
+          $dll = Get-Item build/windows-amd64/Sqlitecore.dll -ErrorAction Stop
+          Write-Host ("dll: {0}  size: {1} bytes" -f $dll.FullName, $dll.Length)
+          if ($dll.Length -lt 1024) { throw "Sqlitecore.dll suspiciously small: $($dll.Length) bytes" }
+      - name: Upload app directory (exe + native libs + installer)
         uses: actions/upload-artifact@v4
         with:
-          name: yszhp-mygo-app-windows-exe
-          path: build/windows-amd64/yszhp.exe
+          name: yszhp-mygo-app-windows
+          path: build/windows-amd64/
           if-no-files-found: error

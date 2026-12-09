@@ -202,13 +202,47 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
     })
     .catch(() => undefined);
 
+  // The startup index sync runs in a Go goroutine and may finish after
+  // this page's first read of the local store. While the root listing is
+  // empty, poll the local store (never the network) every 3s, up to 30
+  // times (the sync's own timeout is 90s), and render once rows appear.
+  let pollTimer: number | undefined;
+  let pollCount = 0;
+  const startEmptyPoll = () => {
+    if (pollTimer !== undefined || pollCount >= 30 || !alive) return;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = undefined;
+      pollCount++;
+      if (!alive) return;
+      void Catalog.listDirectory(path, 1, 0)
+        .then((res) => {
+          if (!alive) return;
+          if (res.items.length > 0) {
+            cache.set(path, res.items);
+            rootDirs = null;
+            rootLoad = null;
+            void loadRootDirs().then((dirs) => {
+              if (alive) renderSidebar(dirs);
+            });
+            renderRows(res.items);
+          } else {
+            startEmptyPoll();
+          }
+        })
+        .catch(() => startEmptyPoll());
+    }, 3000);
+  };
+
   const renderRows = (items: FsItem[]) => {
     list.innerHTML = "";
     if (items.length === 0) {
       if (path === "/") {
         // Empty local index (nothing fetched yet, or fetch failed):
-        // empty state + Retry, not a bare "empty directory".
-        emptyState(list, "索引为空：尚未拉取到远程索引，请检查网络后重试", load);
+        // empty state + Retry, not a bare "empty directory". The page
+        // keeps polling the local store in case the startup sync is
+        // still running.
+        emptyState(list, "索引为空：正在等待远程索引，也可检查网络后重试", load);
+        startEmptyPoll();
       } else {
         emptyState(list, "这个目录是空的");
       }
@@ -302,7 +336,9 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
     void Catalog.listDirectory(path, 1, 0)
       .then((res) => {
         if (!alive) return;
-        cache.set(path, res.items);
+        // Never cache an empty root: Retry and the startup poll must read
+        // the store again instead of getting the stale empty list back.
+        if (res.items.length > 0 || path !== "/") cache.set(path, res.items);
         renderRows(res.items);
       })
       .catch((err: unknown) => {
@@ -352,5 +388,6 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
 
   return () => {
     alive = false;
+    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
   };
 }
