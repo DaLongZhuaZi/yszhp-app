@@ -11,11 +11,12 @@
 // File click (M4): PDF opens in the in-app pdf.js reader, Office
 // documents in the four-level viewer; other files show their info as
 // a toast. No fake open.
-import { Catalog, type FsItem } from "../mygo";
+import { Catalog, Harness, type FsItem } from "../platform/bridge";
 import { catalogUrl, navigate, officeUrl, pdfUrl } from "../router";
 import { isOfficeDocument } from "./office-viewer";
 import { createFileRow, formatSize, formatDate } from "../components/file-row";
 import { showToast } from "../components/toast";
+import { showLoginDialog } from "../components/login-dialog";
 import { listFavorites, recordRecentOpen, toggleFavorite } from "../services/library";
 
 // Session cache: path -> rows shown last time.
@@ -272,20 +273,91 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
       star.setAttribute("aria-label", favorites.has(remotePath) ? "取消收藏" : "收藏");
       star.addEventListener("click", (e) => {
         e.stopPropagation();
-        void toggleFavorite(remotePath, it.name, it.isDir, subject, it.size)
-          .then((nowFav) => {
+        void (async () => {
+          try {
+            if (it.fileId && it.fileId > 0) {
+              const sess = await Harness.getSession();
+              if (sess.mode === "authenticated") {
+                const res = await Harness.toggleFavorite(it.fileId);
+                if (!alive) return;
+                const nowFav = Boolean(res?.favorited);
+                if (nowFav) favorites.add(remotePath);
+                else favorites.delete(remotePath);
+                star.textContent = nowFav ? "★" : "☆";
+                star.setAttribute("aria-label", nowFav ? "取消收藏" : "收藏");
+                void toggleFavorite(remotePath, it.name, it.isDir, subject, it.size).catch(() => undefined);
+                return;
+              }
+            }
+            const nowFav = await toggleFavorite(remotePath, it.name, it.isDir, subject, it.size);
             if (!alive) return;
             if (nowFav) favorites.add(remotePath);
             else favorites.delete(remotePath);
             star.textContent = nowFav ? "★" : "☆";
             star.setAttribute("aria-label", nowFav ? "取消收藏" : "收藏");
-          })
-          .catch((err: unknown) => {
+          } catch (err: unknown) {
             if (!alive) return;
             showToast(err instanceof Error ? err.message : "收藏失败");
-          });
+          }
+        })();
       });
       row.appendChild(star);
+
+      if (!it.isDir && it.fileId && it.fileId > 0) {
+        const shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.className = "link-btn";
+        shareBtn.style.cssText = "font-size:12px;padding:0 4px;";
+        shareBtn.textContent = "分享";
+        shareBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void (async () => {
+            const sess = await Harness.getSession();
+            if (sess.mode !== "authenticated") {
+              await showLoginDialog("生成分享链接需要先登录。");
+              return;
+            }
+            try {
+              const cap = await Harness.shareFile(it.fileId!, 60);
+              if (!cap) return;
+              if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(cap.url).catch(() => undefined);
+              }
+              const exp = new Date(cap.expires_at * 1000).toLocaleString();
+              showToast(`分享链接已复制（有效期至 ${exp}）：${cap.url}`);
+            } catch (err: unknown) {
+              showToast(err instanceof Error ? err.message : "分享失败");
+            }
+          })();
+        });
+        row.appendChild(shareBtn);
+
+        const reportBtn = document.createElement("button");
+        reportBtn.type = "button";
+        reportBtn.className = "link-btn";
+        reportBtn.style.cssText = "font-size:12px;padding:0 4px;";
+        reportBtn.textContent = "举报";
+        reportBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void (async () => {
+            const sess = await Harness.getSession();
+            if (sess.mode !== "authenticated") {
+              await showLoginDialog("提交举报需要先登录。");
+              return;
+            }
+            const reason = window.prompt(`请输入举报「${it.name}」的原因：`)?.trim();
+            if (!reason) return;
+            try {
+              await Harness.reportFile(it.fileId!, reason);
+              showToast("举报已提交，感谢反馈");
+            } catch (err: unknown) {
+              showToast(err instanceof Error ? err.message : "举报失败");
+            }
+          })();
+        });
+        row.appendChild(reportBtn);
+      }
+
       list.appendChild(row);
     });
   };

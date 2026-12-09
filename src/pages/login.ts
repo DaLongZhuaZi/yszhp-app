@@ -1,37 +1,238 @@
-// Login page (M2): the source station is shut down, so login is
-// unavailable. This page only states that — it never collects
-// credentials and never blocks navigation. It is not wired into the
-// router yet (src/router.ts is owned by the coordinator); the login
-// dialog (src/components/login-dialog.ts) carries the same notice
-// until then.
+import { Harness } from "../platform/bridge";
 import { navigate } from "../router";
+import { showToast } from "../components/toast";
+import { startNotificationPolling, stopNotificationPolling } from "../services/notifications";
+
+type Mode = "login" | "register" | "verify";
 
 export function renderLoginPage(container: HTMLElement): () => void {
+  let alive = true;
+  let mode: Mode = "login";
   container.innerHTML = "";
-  const el = document.createElement("div");
-  el.className = "centered-state placeholder-page";
+
+  const wrap = document.createElement("div");
+  wrap.className = "search-page";
 
   const h = document.createElement("h2");
-  h.textContent = "登录不可用";
-  el.appendChild(h);
-
-  const p = document.createElement("p");
-  p.className = "muted";
-  p.textContent = "主站已停服，登录不可用";
-  el.appendChild(p);
+  h.textContent = "账号登录与注册";
+  wrap.appendChild(h);
 
   const sub = document.createElement("p");
   sub.className = "muted";
-  sub.textContent = "浏览目录与下载无需登录。";
-  el.appendChild(sub);
+  sub.textContent = "浏览与下载可免登录使用；上传、分享、举报与云端收藏需登录分站账号。";
+  wrap.appendChild(sub);
 
-  const back = document.createElement("button");
-  back.type = "button";
-  back.className = "btn";
-  back.textContent = "返回目录";
-  back.addEventListener("click", () => navigate("#/catalog"));
-  el.appendChild(back);
+  const sessionBox = document.createElement("div");
+  sessionBox.style.cssText =
+    "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:12px 14px;margin:12px 0;";
+  wrap.appendChild(sessionBox);
 
-  container.appendChild(el);
-  return () => undefined;
+  const tabBar = document.createElement("div");
+  tabBar.className = "option-group";
+  tabBar.style.margin = "12px 0";
+  const formCard = document.createElement("div");
+  formCard.style.cssText =
+    "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:14px;";
+  wrap.append(tabBar, formCard);
+  container.appendChild(wrap);
+
+  let savedEmail = "";
+
+  const refreshSession = async (): Promise<void> => {
+    try {
+      const st = await Harness.getSession();
+      if (!alive) return;
+      sessionBox.innerHTML = "";
+      if (st.mode === "authenticated") {
+        const line = document.createElement("p");
+        line.textContent = `当前已登录：${st.username}`;
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex;gap:8px;margin-top:8px;";
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "btn";
+        upBtn.textContent = "前往我的上传";
+        upBtn.addEventListener("click", () => navigate("#/uploads"));
+        const outBtn = document.createElement("button");
+        outBtn.type = "button";
+        outBtn.className = "option-btn";
+        outBtn.textContent = "退出登录";
+        outBtn.addEventListener("click", () => {
+          void Harness.logout()
+            .then(() => {
+              stopNotificationPolling();
+              showToast("已退出登录");
+              void refreshSession();
+            })
+            .catch((e: unknown) => showToast(e instanceof Error ? e.message : "退出失败"));
+        });
+        actions.append(upBtn, outBtn);
+        sessionBox.append(line, actions);
+      } else {
+        const line = document.createElement("p");
+        line.className = "muted";
+        line.textContent = "当前为访客状态（未登录）";
+        sessionBox.appendChild(line);
+      }
+    } catch {
+      sessionBox.textContent = "会话状态不可用";
+    }
+  };
+
+  const makeInput = (labelText: string, type: string, placeholder: string, value = ""): { wrap: HTMLElement; input: HTMLInputElement } => {
+    const row = document.createElement("div");
+    row.style.marginBottom = "10px";
+    const lbl = document.createElement("label");
+    lbl.style.cssText = "display:block;font-size:13px;margin-bottom:4px;";
+    lbl.textContent = labelText;
+    const inp = document.createElement("input");
+    inp.type = type;
+    inp.placeholder = placeholder;
+    inp.value = value;
+    inp.style.cssText = "width:100%;padding:8px 10px;border:1px solid var(--hairline);border-radius:6px;background:var(--bg);color:var(--fg);box-sizing:border-box;";
+    row.append(lbl, inp);
+    return { wrap: row, input: inp };
+  };
+
+  const renderForm = (): void => {
+    tabBar.innerHTML = "";
+    for (const [m, label] of [
+      ["login", "登录"],
+      ["register", "注册账号"],
+      ["verify", "邮箱验证"],
+    ] as const) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-btn${mode === m ? " active" : ""}`;
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        mode = m;
+        renderForm();
+      });
+      tabBar.appendChild(b);
+    }
+
+    formCard.innerHTML = "";
+    const msg = document.createElement("p");
+    msg.className = "muted";
+    msg.style.marginTop = "8px";
+
+    if (mode === "login") {
+      const email = makeInput("邮箱", "email", "name@example.com", savedEmail);
+      const pass = makeInput("密码", "password", "至少 8 位且包含字母和数字");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "登录";
+      btn.addEventListener("click", () => {
+        savedEmail = email.input.value.trim();
+        btn.disabled = true;
+        msg.textContent = "正在登录…";
+        void Harness.login(savedEmail, pass.input.value)
+          .then(() => {
+            if (!alive) return;
+            startNotificationPolling();
+            showToast("登录成功");
+            navigate("#/uploads");
+          })
+          .catch((e: unknown) => {
+            if (!alive) return;
+            msg.textContent = e instanceof Error ? e.message : "登录失败";
+          })
+          .finally(() => {
+            if (alive) btn.disabled = false;
+          });
+      });
+      formCard.append(email.wrap, pass.wrap, btn, msg);
+    } else if (mode === "register") {
+      const email = makeInput("注册邮箱", "email", "name@example.com", savedEmail);
+      const pass = makeInput("设置密码", "password", "至少 8 位且包含字母和数字");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "注册并发送验证码";
+      btn.addEventListener("click", () => {
+        savedEmail = email.input.value.trim();
+        btn.disabled = true;
+        msg.textContent = "正在提交注册…";
+        void Harness.register(savedEmail, pass.input.value)
+          .then((res) => {
+            if (!alive) return;
+            if (res?.email_verification_required) {
+              showToast("注册成功，请查收邮箱验证码");
+              mode = "verify";
+              renderForm();
+            } else {
+              showToast("注册成功，请登录");
+              mode = "login";
+              renderForm();
+            }
+          })
+          .catch((e: unknown) => {
+            if (!alive) return;
+            msg.textContent = e instanceof Error ? e.message : "注册失败";
+          })
+          .finally(() => {
+            if (alive) btn.disabled = false;
+          });
+      });
+      formCard.append(email.wrap, pass.wrap, btn, msg);
+    } else {
+      const email = makeInput("验证邮箱", "email", "name@example.com", savedEmail);
+      const code = makeInput("6 位验证码", "text", "输入收到的验证码");
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:8px;";
+      const verifyBtn = document.createElement("button");
+      verifyBtn.type = "button";
+      verifyBtn.className = "btn";
+      verifyBtn.textContent = "验证邮箱";
+      const resendBtn = document.createElement("button");
+      resendBtn.type = "button";
+      resendBtn.className = "option-btn";
+      resendBtn.textContent = "重发验证码";
+
+      verifyBtn.addEventListener("click", () => {
+        savedEmail = email.input.value.trim();
+        verifyBtn.disabled = true;
+        msg.textContent = "正在验证…";
+        void Harness.verify(savedEmail, code.input.value.trim())
+          .then(() => {
+            if (!alive) return;
+            showToast("邮箱验证成功，请登录");
+            mode = "login";
+            renderForm();
+          })
+          .catch((e: unknown) => {
+            if (!alive) return;
+            msg.textContent = e instanceof Error ? e.message : "验证失败";
+          })
+          .finally(() => {
+            if (alive) verifyBtn.disabled = false;
+          });
+      });
+      resendBtn.addEventListener("click", () => {
+        savedEmail = email.input.value.trim();
+        resendBtn.disabled = true;
+        void Harness.verifyResend(savedEmail)
+          .then(() => {
+            if (alive) showToast("验证码已重新发送");
+          })
+          .catch((e: unknown) => {
+            if (alive) msg.textContent = e instanceof Error ? e.message : "重发失败";
+          })
+          .finally(() => {
+            if (alive) resendBtn.disabled = false;
+          });
+      });
+      actions.append(verifyBtn, resendBtn);
+      formCard.append(email.wrap, code.wrap, actions, msg);
+    }
+  };
+
+  renderForm();
+  void refreshSession();
+
+  return () => {
+    alive = false;
+  };
 }

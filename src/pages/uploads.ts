@@ -1,0 +1,277 @@
+import {
+  Harness,
+  events,
+  isWebRuntime,
+  uploadSelectedFile,
+  type OwnUpload,
+} from "../platform/bridge";
+import { navigate } from "../router";
+import { showToast } from "../components/toast";
+import { showLoginDialog } from "../components/login-dialog";
+
+const STATUS_LABELS: Record<string, string> = {
+  pending: "待审核",
+  under_review: "人工复核中",
+  approved: "已发布",
+  rejected: "未通过",
+};
+
+function formatTimestamp(unixSec: number): string {
+  if (!unixSec) return "";
+  return new Date(unixSec * 1000).toLocaleString();
+}
+
+export function renderUploadsPage(container: HTMLElement): () => void {
+  let alive = true;
+  let pageNum = 1;
+  container.innerHTML = "";
+
+  const wrap = document.createElement("div");
+  wrap.className = "search-page";
+
+  const head = document.createElement("h2");
+  head.textContent = "上传与我的贡献";
+  wrap.appendChild(head);
+
+  // ---- Upload card ----
+  const uploadCard = document.createElement("section");
+  uploadCard.style.cssText =
+    "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:14px;margin:12px 0;";
+
+  const upTitle = document.createElement("div");
+  upTitle.style.cssText = "font-weight:600;margin-bottom:6px;";
+  upTitle.textContent = "上传新资料";
+  const upHint = document.createElement("p");
+  upHint.className = "muted";
+  upHint.textContent =
+    "仅需上传原文件（Office 文件将由服务端自动生成伴生预览 PDF）。4MB 分片并发上传，支持断点续传。";
+  uploadCard.append(upTitle, upHint);
+
+  let selectedWebFile: File | null = null;
+  let pathInput: HTMLInputElement | null = null;
+  let fileInput: HTMLInputElement | null = null;
+
+  if (isWebRuntime()) {
+    fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.style.cssText = "display:block;margin:8px 0;";
+    fileInput.addEventListener("change", () => {
+      selectedWebFile = fileInput?.files?.[0] ?? null;
+    });
+    uploadCard.appendChild(fileInput);
+  } else {
+    pathInput = document.createElement("input");
+    pathInput.type = "text";
+    pathInput.placeholder = "输入本地文件完整路径，例如 D:\\notes\\高数期末.pdf";
+    pathInput.style.cssText =
+      "width:100%;padding:8px 10px;margin:8px 0;border:1px solid var(--hairline);border-radius:6px;background:var(--bg);color:var(--fg);box-sizing:border-box;";
+    uploadCard.appendChild(pathInput);
+  }
+
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.placeholder = "可选：自定义上传文件名（含扩展名）";
+  nameInput.style.cssText =
+    "width:100%;padding:8px 10px;margin:0 0 8px 0;border:1px solid var(--hairline);border-radius:6px;background:var(--bg);color:var(--fg);box-sizing:border-box;";
+  uploadCard.appendChild(nameInput);
+
+  const uploadBtn = document.createElement("button");
+  uploadBtn.type = "button";
+  uploadBtn.className = "btn";
+  uploadBtn.textContent = "开始上传";
+
+  const progressText = document.createElement("p");
+  progressText.className = "muted";
+  progressText.style.marginTop = "8px";
+
+  const barWrap = document.createElement("div");
+  barWrap.style.cssText =
+    "display:none;height:6px;background:var(--hover);border-radius:3px;overflow:hidden;margin:6px 0;";
+  const bar = document.createElement("div");
+  bar.style.cssText = "height:100%;width:0%;background:var(--accent);transition:width 150ms;";
+  barWrap.appendChild(bar);
+
+  uploadCard.append(uploadBtn, barWrap, progressText);
+  wrap.appendChild(uploadCard);
+
+  // ---- My uploads list ----
+  const mineHead = document.createElement("div");
+  mineHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;";
+  const mineTitle = document.createElement("h3");
+  mineTitle.style.margin = "0";
+  mineTitle.textContent = "我的上传";
+  const refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "option-btn";
+  refreshBtn.textContent = "刷新列表";
+  mineHead.append(mineTitle, refreshBtn);
+
+  const listEl = document.createElement("div");
+  listEl.className = "file-list";
+  const pager = document.createElement("div");
+  pager.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:10px;";
+
+  wrap.append(mineHead, listEl, pager);
+  container.appendChild(wrap);
+
+  const offProgress = events.uploadProgress.on((p) => {
+    if (!alive) return;
+    const pct = p.totalBytes > 0 ? Math.round((p.uploadedBytes / p.totalBytes) * 100) : 0;
+    barWrap.style.display = "";
+    bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    const phaseMap: Record<string, string> = {
+      hashing: "正在计算 SHA-256…",
+      uploading: `正在上传分片 ${p.completedChunks}/${p.totalChunks}（${pct}%）`,
+      completing: "正在合并分片…",
+      polling: "上传完成，等待服务端审核…",
+      done: "处理结束",
+    };
+    progressText.textContent = phaseMap[p.phase] ?? `${pct}%`;
+  });
+
+  const renderMineRows = (items: OwnUpload[], total: number): void => {
+    listEl.innerHTML = "";
+    pager.innerHTML = "";
+    if (items.length === 0) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "暂无上传记录。";
+      listEl.appendChild(p);
+      return;
+    }
+    for (const item of items) {
+      const card = document.createElement("div");
+      card.style.cssText =
+        "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:10px 12px;margin-bottom:8px;";
+      const top = document.createElement("div");
+      top.style.cssText = "display:flex;justify-content:space-between;gap:8px;align-items:center;";
+      const name = document.createElement("strong");
+      name.textContent = item.title;
+      const badge = document.createElement("span");
+      badge.className = "muted";
+      badge.textContent = STATUS_LABELS[item.status] ?? item.status;
+      top.append(name, badge);
+
+      const meta = document.createElement("div");
+      meta.className = "muted";
+      meta.style.fontSize = "12px";
+      meta.textContent = `file_id: ${item.file_id} · ${formatTimestamp(item.created_at)}`;
+      card.append(top, meta);
+
+      if (item.status === "rejected" && item.reject_reason) {
+        const reason = document.createElement("p");
+        reason.style.cssText = "margin:6px 0 0;color:var(--danger,#d93025);font-size:13px;";
+        reason.textContent = `拒绝原因：${item.reject_reason}`;
+        card.appendChild(reason);
+      }
+      listEl.appendChild(card);
+    }
+
+    const totalPages = Math.max(1, Math.ceil(total / 20));
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.className = "option-btn";
+    prev.textContent = "上一页";
+    prev.disabled = pageNum <= 1;
+    prev.addEventListener("click", () => {
+      pageNum = Math.max(1, pageNum - 1);
+      void loadMine();
+    });
+
+    const info = document.createElement("span");
+    info.className = "muted";
+    info.textContent = `第 ${pageNum} / ${totalPages} 页（共 ${total} 条）`;
+
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "option-btn";
+    next.textContent = "下一页";
+    next.disabled = pageNum >= totalPages;
+    next.addEventListener("click", () => {
+      pageNum++;
+      void loadMine();
+    });
+    pager.append(prev, info, next);
+  };
+
+  const loadMine = async (): Promise<void> => {
+    listEl.innerHTML = '<p class="muted">正在加载…</p>';
+    try {
+      const session = await Harness.getSession();
+      if (!alive) return;
+      if (session.mode !== "authenticated") {
+        listEl.innerHTML = "";
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "请先登录后查看我的上传与提交新资料。";
+        const loginBtn = document.createElement("button");
+        loginBtn.type = "button";
+        loginBtn.className = "btn";
+        loginBtn.textContent = "前往登录";
+        loginBtn.addEventListener("click", () => navigate("#/login"));
+        listEl.append(p, loginBtn);
+        return;
+      }
+      const res = await Harness.getMyUploads(pageNum, 20);
+      if (!alive) return;
+      renderMineRows(res?.items ?? [], res?.total ?? 0);
+    } catch (e: unknown) {
+      if (!alive) return;
+      listEl.innerHTML = `<p class="muted">加载失败：${e instanceof Error ? e.message : "未知错误"}</p>`;
+    }
+  };
+
+  uploadBtn.addEventListener("click", () => {
+    void (async () => {
+      const session = await Harness.getSession();
+      if (session.mode !== "authenticated") {
+        await showLoginDialog("上传资料需要先登录账号。");
+        return;
+      }
+      const target: File | string | null = isWebRuntime()
+        ? selectedWebFile
+        : (pathInput?.value.trim() || null);
+      if (!target) {
+        showToast(isWebRuntime() ? "请先选择要上传的文件" : "请输入本地文件路径");
+        return;
+      }
+      uploadBtn.disabled = true;
+      progressText.textContent = "准备上传…";
+      try {
+        const res = await uploadSelectedFile(target, {
+          filename: nameInput.value.trim() || undefined,
+          pollIntervalMs: 1500,
+          pollTimeoutSeconds: 20,
+        });
+        if (!alive) return;
+        if (res?.duplicate) {
+          progressText.textContent = `服务端去重命中（file_id=${res.fileId}）：${res.message || "相同内容已存在"}`;
+          showToast("相同内容已发布（409 去重）");
+        } else {
+          const stText = res ? (STATUS_LABELS[res.status] ?? res.status) : "已提交";
+          progressText.textContent = `提交成功（file_id=${res?.fileId ?? 0}，当前状态：${stText}）`;
+          if (res?.rejectReason) {
+            progressText.textContent += `，原因：${res.rejectReason}`;
+          }
+          showToast("上传已提交");
+        }
+        await loadMine();
+      } catch (e: unknown) {
+        if (!alive) return;
+        const msg = e instanceof Error ? e.message : "上传失败";
+        progressText.textContent = `上传失败：${msg}`;
+        showToast(msg);
+      } finally {
+        if (alive) uploadBtn.disabled = false;
+      }
+    })();
+  });
+
+  refreshBtn.addEventListener("click", () => void loadMine());
+  void loadMine();
+
+  return () => {
+    alive = false;
+    offProgress();
+  };
+}

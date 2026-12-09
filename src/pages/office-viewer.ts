@@ -42,7 +42,7 @@
 // chooser call (mygo has no "open with default app" API on phones:
 // shell DefaultApp/PreviewItem return ErrUnsupported). The user picks
 // WPS / Microsoft Office / any target in the chooser.
-import { Catalog, Office, type FsItem } from "../mygo";
+import { Catalog, Harness, Office, type FsItem } from "../platform/bridge";
 import { catalogUrl, navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -327,21 +327,25 @@ export function renderOfficeViewerPage(
         // the call rejects and companion stays unknown — L1 renders
         // muted, L3/L4 still work.
         let companion: string | null | undefined;
+        let companionHas = Boolean(item.companionHas);
+        let fileId = item.fileId ?? 0;
         let companionLocal = "";
         let localKnown = "";
         try {
           const r = await withTimeout(Office.resolve(remotePath), 5000);
           if (!alive) return;
           companion = r.node.companionPdfPath ?? null;
+          if (r.node.companionHas !== undefined) companionHas = Boolean(r.node.companionHas);
+          if (r.node.fileId > 0) fileId = r.node.fileId;
           companionLocal = r.companionLocalPath || "";
           localKnown = r.localPath || "";
         } catch {
-          companion = undefined;
+          companion = item.companionPublicPath ?? undefined;
         }
         if (!alive) return;
 
         sub.textContent = `${formatSize(item.size)} · ${subjectOf(remotePath)} · ${remotePath}`;
-        renderSections(item, byName, companion, companionLocal, localKnown);
+        renderSections(item, byName, companion, companionHas, fileId, companionLocal, localKnown);
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -376,6 +380,8 @@ export function renderOfficeViewerPage(
     item: FsItem,
     byName: Map<string, FsItem>,
     companion: string | null | undefined,
+    companionHas: boolean,
+    fileId: number,
     companionLocal: string,
     localKnown: string,
   ): void => {
@@ -412,15 +418,37 @@ export function renderOfficeViewerPage(
       mutedLine(l1, "伴生 PDF 信息暂不可用：Office 解析尚未接线，无法确认同目录是否有伴生 PDF。");
     }
 
-    // ---- L2: kkFileView (unavailable by design) ----
+    // ---- L2: kkFileView online preview (companion PDF capability) ----
     const l2 = makeSection("② 在线 kkFileView 预览");
-    mutedLine(
-      l2,
-      "不可用。kkFileView 由其服务端直接拉取文件，带不了 App 的分站鉴权（X-App-Key / 主站 Referer），镜像 /dl/ 会返回 403；源站签名直链随源站停服已失效，没有可拉取的文件地址。未来需节点侧放行 kkFileView 服务端拉取的预览许可，届时再启用。",
-    );
-    // No button on purpose: a button that cannot work would be a fake
-    // affordance. buildKkFileViewUrl (exported above) is the future
-    // enable point, gated on a node-side preview grant.
+    if (companionHas && fileId > 0) {
+      mutedLine(l2, "服务端已生成伴生 PDF，可申请临时预览凭证并在 kkFileView 打开。");
+      const l2Status = document.createElement("p");
+      l2Status.className = "muted";
+      actionButton(l2, "获取预览并打开 kkFileView", () => {
+        if (busy) return;
+        setBusy(true);
+        l2Status.textContent = "正在请求预览凭证…";
+        void Harness.previewFile(fileId)
+          .then((res) => {
+            if (!alive || !res) return;
+            const kkUrl = buildKkFileViewUrl(res.url);
+            l2Status.textContent = `预览有效期至 ${new Date(res.expiresAt * 1000).toLocaleString()}`;
+            window.open(kkUrl, "_blank", "noopener,noreferrer");
+          })
+          .catch((err: unknown) => {
+            if (!alive) return;
+            const msg = err instanceof Error ? err.message : "预览凭证获取失败";
+            l2Status.textContent = msg;
+            showToast(msg);
+          })
+          .finally(() => {
+            if (alive) setBusy(false);
+          });
+      });
+      l2.appendChild(l2Status);
+    } else {
+      mutedLine(l2, "暂无在线预览（该文件无服务端伴生 PDF），请使用下方「下载并用本地办公软件打开」查看。");
+    }
 
     // ---- L3: download + open locally ----
     const l3 = makeSection("③ 下载原文件并用本地办公软件打开");
