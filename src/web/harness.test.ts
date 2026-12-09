@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { WebAPIClient, type FetchLike } from "./apiclient";
 import { WebDB } from "./db";
+import { WebServices } from "./services";
 import { ERR_NEEDS_LOGIN, ERR_NO_COMPANION_PDF, MAX_REFRESH_AGE_MS, WebHarness, type FileLike } from "./harness";
 
 function jsonResp(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -73,7 +74,7 @@ test("WebHarness index fetch terminates on gateway 404 and falls back on 5xx", a
     gatewayIndexUrl: "https://gw.test/index.json",
     indexUrls: ["https://gw.test/index.json", "https://dl.test/index.json"],
   });
-  await assert.rejects(() => h404.getFileList(true), /404 \(terminal\)/);
+  await assert.rejects(() => h404.getFileList(true), /HTTP 404/);
   assert.equal(directHits, 0);
 
   let gwHits = 0;
@@ -213,4 +214,48 @@ test("WebHarness S2 auth 90-day ceiling, preview gating, and chunked upload retr
   // Exceed 90-day ceiling forces re-login.
   clockMs += MAX_REFRESH_AGE_MS + 1000;
   await assert.rejects(() => h.getMyUploads(1, 20), new RegExp(ERR_NEEDS_LOGIN));
+});
+
+test("索引遇到鉴权错误或限流时不访问备用节点", async () => {
+  for (const status of [401, 403, 429]) {
+    let requests = 0;
+    const harness = new WebHarness({
+      indexUrls: ["https://gw.test/index.json", "https://dl.test/index.json"],
+      gatewayIndexUrl: "https://gw.test/index.json",
+      fetchImpl: async () => {
+        requests++;
+        return jsonResp(status, {}, { "Retry-After": "30" });
+      },
+    });
+    await assert.rejects(() => harness.getFileList(true),
+      status === 429 ? /30 秒后.*429/ : new RegExp("HTTP " + status));
+    assert.equal(requests, 1);
+  }
+});
+
+test("下载网关优先，故障切换后遇到 403 停止", async () => {
+  const originalFetch = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = async (input) => {
+    urls.push(String(input));
+    return jsonResp(urls.length === 1 ? 502 : 403, {});
+  };
+  try {
+    const services = new WebServices(new WebHarness());
+    const mirror = services.mirrorBinding();
+    await mirror.setPreferredNode("us1");
+    const id = await mirror.download("课程/样本.pdf");
+    for (let i = 0; i < 20; i++) {
+      if ((await mirror.getTask(id)).status === "failed") break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const task = await mirror.getTask(id);
+    assert.equal(task.status, "failed");
+    assert.equal(task.errorMessage.includes("HTTP 403"), true);
+    assert.equal(urls.length, 2);
+    assert.equal(new URL(urls[0]!).hostname, "api.superterra.online");
+    assert.equal(new URL(urls[1]!).hostname, "us1.superterra.online");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

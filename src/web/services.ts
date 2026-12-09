@@ -22,6 +22,7 @@ import type {
 import { WebDB } from "./db";
 import { WebHarness } from "./harness";
 import { WebOPFS } from "./opfs";
+import { MirrorRequestError, terminalMirrorError } from "./mirror-policy";
 
 const DOWNLOAD_GATEWAY = "https://api.superterra.online:7443";
 const DIRECT_MIRRORS = [
@@ -79,9 +80,11 @@ export class WebServices {
       us1: DIRECT_MIRRORS[2],
       sz1: DIRECT_MIRRORS[3],
     };
-    const all = [DOWNLOAD_GATEWAY, ...DIRECT_MIRRORS];
-    const first = map[this.preferredNode] ?? DOWNLOAD_GATEWAY;
-    return [first, ...all.filter((u) => u !== first)];
+    const preferred = map[this.preferredNode];
+    const fallback = DIRECT_MIRRORS.filter((url) => url !== preferred);
+    return preferred && preferred !== DOWNLOAD_GATEWAY
+      ? [DOWNLOAD_GATEWAY, preferred, ...fallback]
+      : [DOWNLOAD_GATEWAY, ...fallback];
   }
 
   private normalizePath(raw: string): string {
@@ -147,7 +150,7 @@ export class WebServices {
         const normalized = this.normalizePath(path);
         let children = await this.db.listChildren(normalized);
         if (children.length === 0 && !(await this.db.hasNodes())) {
-          await this.harness.syncIndex(false).catch(() => undefined);
+          await this.harness.syncIndex(false);
           children = await this.db.listChildren(normalized);
         }
         children.sort((a, b) =>
@@ -294,10 +297,9 @@ export class WebServices {
             headers["Range"] = `bytes=${partBytes.byteLength}-`;
           }
           const resp = await fetch(`${base}/dl/${encodedRel}`, { headers, signal: ctrl.signal });
+          const terminal = terminalMirrorError(resp, base === DOWNLOAD_GATEWAY);
+          if (terminal) throw terminal;
           if (resp.status === 404) {
-            if (base === DOWNLOAD_GATEWAY) {
-              throw new Error(NOT_FOUND_MESSAGE);
-            }
             lastErr = new Error(NOT_FOUND_MESSAGE);
             continue;
           }
@@ -367,9 +369,9 @@ export class WebServices {
           return;
         } catch (err) {
           if (ctrl.signal.aborted) break;
-          if (err instanceof Error && err.message === NOT_FOUND_MESSAGE) {
+          if (err instanceof MirrorRequestError) {
             task.status = "failed";
-            task.errorMessage = NOT_FOUND_MESSAGE;
+            task.errorMessage = err.message;
             task.updatedAt = Date.now();
             await this.db.put("download_tasks", { ...task });
             return;

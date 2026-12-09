@@ -16,6 +16,7 @@ import type {
 } from "../mygo";
 import { WebAPIClient, WebAPIError, type FetchLike } from "./apiclient";
 import { WebDB, type KVRecord } from "./db";
+import { MirrorRequestError, terminalMirrorError } from "./mirror-policy";
 
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 export const MAX_REFRESH_AGE_MS = 90 * 24 * 3600 * 1000;
@@ -361,9 +362,8 @@ export class WebHarness {
       try {
         const resp = await this.fetchImpl(url, { headers: { Accept: "application/json" } });
         if (!resp.ok) {
-          if (resp.status === 404 && this.gatewayIndexUrl && url === this.gatewayIndexUrl) {
-            throw new Error(`index: gateway ${url} returned 404 (terminal)`);
-          }
+          const terminal = terminalMirrorError(resp, url === this.gatewayIndexUrl);
+          if (terminal) throw terminal;
           lastErr = new Error(`index: GET ${url} HTTP ${resp.status}`);
           continue;
         }
@@ -380,7 +380,7 @@ export class WebHarness {
         }
         return doc;
       } catch (err) {
-        if (err instanceof Error && err.message.includes("(terminal)")) {
+        if (err instanceof MirrorRequestError) {
           throw err;
         }
         lastErr = err instanceof Error ? err : new Error(String(err));
