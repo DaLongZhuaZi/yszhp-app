@@ -21,6 +21,21 @@ function formatTimestamp(unixSec: number): string {
   return new Date(unixSec * 1000).toLocaleString();
 }
 
+function parseRateLimitSeconds(err: unknown): number {
+  if (err && typeof err === "object" && "retryAfter" in err) {
+    const raw = Number((err as { retryAfter?: unknown }).retryAfter);
+    if (Number.isFinite(raw) && raw > 0) return Math.min(3600, Math.ceil(raw));
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (!/429|rate_limited|频繁/i.test(msg)) return 0;
+  const m = msg.match(/(\d+)\s*(?:秒|s\b)/i);
+  if (m && m[1]) {
+    const parsed = Number(m[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.min(3600, parsed);
+  }
+  return 15;
+}
+
 export function renderUploadsPage(container: HTMLElement): () => void {
   let alive = true;
   let pageNum = 1;
@@ -91,8 +106,42 @@ export function renderUploadsPage(container: HTMLElement): () => void {
   bar.style.cssText = "height:100%;width:0%;background:var(--accent);transition:width 150ms;";
   barWrap.appendChild(bar);
 
-  uploadCard.append(uploadBtn, barWrap, progressText);
+  const actionWrap = document.createElement("div");
+  actionWrap.style.cssText = "display:none;margin-top:6px;";
+
+  uploadCard.append(uploadBtn, barWrap, progressText, actionWrap);
   wrap.appendChild(uploadCard);
+
+  let cooldownTimer: number | null = null;
+  let cooldownUntil = 0;
+  const clearCooldown = (): void => {
+    if (cooldownTimer !== null) {
+      window.clearInterval(cooldownTimer);
+      cooldownTimer = null;
+    }
+    cooldownUntil = 0;
+  };
+  const startCooldown = (seconds: number): void => {
+    clearCooldown();
+    cooldownUntil = Date.now() + seconds * 1000;
+    const tick = (): void => {
+      if (!alive) {
+        clearCooldown();
+        return;
+      }
+      const left = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+      if (left <= 0) {
+        clearCooldown();
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "开始上传";
+        return;
+      }
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = `限流冷却中 (${left}s)`;
+    };
+    tick();
+    cooldownTimer = window.setInterval(tick, 1000);
+  };
 
   // ---- My uploads list ----
   const mineHead = document.createElement("div");
@@ -237,6 +286,8 @@ export function renderUploadsPage(container: HTMLElement): () => void {
       }
       uploadBtn.disabled = true;
       progressText.textContent = "准备上传…";
+      actionWrap.style.display = "none";
+      actionWrap.innerHTML = "";
       try {
         const res = await uploadSelectedFile(target, {
           filename: nameInput.value.trim() || undefined,
@@ -246,6 +297,16 @@ export function renderUploadsPage(container: HTMLElement): () => void {
         if (!alive) return;
         if (res?.duplicate) {
           progressText.textContent = `服务端去重命中（file_id=${res.fileId}）：${res.message || "相同内容已存在"}`;
+          const rawLabel = (nameInput.value.trim() || (typeof target === "string" ? target.split(/[/\\]/).pop() ?? "" : target.name)).replace(/\.[^.]+$/, "");
+          if (rawLabel) {
+            const jumpBtn = document.createElement("button");
+            jumpBtn.type = "button";
+            jumpBtn.className = "option-btn";
+            jumpBtn.textContent = "搜索并直达已有资料";
+            jumpBtn.addEventListener("click", () => navigate(`#/search?q=${encodeURIComponent(rawLabel)}`));
+            actionWrap.appendChild(jumpBtn);
+            actionWrap.style.display = "block";
+          }
           showToast("相同内容已发布（409 去重）");
         } else {
           const stText = res ? (STATUS_LABELS[res.status] ?? res.status) : "已提交";
@@ -260,9 +321,13 @@ export function renderUploadsPage(container: HTMLElement): () => void {
         if (!alive) return;
         const msg = e instanceof Error ? e.message : "上传失败";
         progressText.textContent = `上传失败：${msg}`;
+        const waitSec = parseRateLimitSeconds(e);
+        if (waitSec > 0) {
+          startCooldown(waitSec);
+        }
         showToast(msg);
       } finally {
-        if (alive) uploadBtn.disabled = false;
+        if (alive && cooldownUntil <= Date.now()) uploadBtn.disabled = false;
       }
     })();
   });
@@ -273,5 +338,6 @@ export function renderUploadsPage(container: HTMLElement): () => void {
   return () => {
     alive = false;
     offProgress();
+    clearCooldown();
   };
 }
