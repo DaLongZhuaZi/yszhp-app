@@ -315,12 +315,38 @@ func TestFetchIndexFallsBackToSecondary(t *testing.T) {
 	}
 }
 
+func TestFetchIndexTriesAllURLsInOrder(t *testing.T) {
+	// S1 1-4: the index fetch walks the whole URL list (dl → h1 →
+	// us1 → sz1), not just a primary/fallback pair.
+	raw, _ := os.ReadFile("testdata/index-fixture.json")
+	var hits [4]atomic.Int32
+	var servers [4]*httptest.Server
+	for i := 0; i < 3; i++ {
+		servers[i] = fixtureServer(t, 500, "boom", &hits[i], nil)
+	}
+	servers[3] = fixtureServer(t, 200, string(raw), &hits[3], nil)
+	svc := NewService(store.NewMemoryStore(), WithURLs(
+		servers[0].URL, servers[1].URL, servers[2].URL, servers[3].URL))
+	doc, err := svc.FetchIndex(t.Context())
+	if err != nil {
+		t.Fatalf("FetchIndex: %v", err)
+	}
+	if doc.Count != 10 {
+		t.Fatalf("count = %d, want 10", doc.Count)
+	}
+	for i := 0; i < 4; i++ {
+		if hits[i].Load() != 1 {
+			t.Errorf("URL %d hit %d times, want 1", i, hits[i].Load())
+		}
+	}
+}
+
 func TestFetchIndexBothNodesFail(t *testing.T) {
 	primary := fixtureServer(t, 500, "boom", nil, nil)
 	fallback := fixtureServer(t, 403, "nope", nil, nil)
 	svc := NewService(store.NewMemoryStore(), WithURLs(primary.URL, fallback.URL))
 	if _, err := svc.FetchIndex(t.Context()); err == nil {
-		t.Fatal("FetchIndex must fail when both nodes fail")
+		t.Fatal("FetchIndex must fail when all nodes fail")
 	}
 }
 

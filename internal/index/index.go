@@ -5,15 +5,15 @@
 // The source station (yszhp.gyrs.xyz) is shut down, so there is no
 // directory listing API any more; the index file is generated on the
 // Huawei mirror node from the on-disk listing and served as a static
-// file at /index.json on both nodes. The app never ships a built-in
+// file at /index.json on all four nodes. The app never ships a built-in
 // copy of the real index: on first launch with no remote index
 // reachable and an empty local store, the catalog shows an empty state
 // with Retry.
 //
 // Fetch/ingest flow (design §2):
 //
-//  1. FetchIndex GETs the primary node (30s timeout), falling back to
-//     the secondary node on any failure.
+//  1. FetchIndex GETs the node URLs in order (dl → h1 → us1 → sz1,
+//     30s timeout each), falling through on any failure.
 //  2. IngestIndex validates format/version/count, compares generated_at
 //     with sync_meta `index_generated_at` (same value + non-empty local
 //     store = skip), and otherwise rebuilds the whole store atomically
@@ -56,11 +56,21 @@ const MaxVersion = 1_000_000
 // index currently in the local store.
 const SyncMetaKey = "index_generated_at"
 
-// DefaultPrimaryURL / DefaultFallbackURL are the public index URLs on
-// the Huawei (dl) and ECS (us1) mirror nodes. No auth is needed or
-// sent for these (they are outside /dl/).
+// DefaultPrimaryURL / DefaultH1URL / DefaultUS1URL / DefaultSZ1URL
+// are the public index URLs on the four mirror nodes, in try order
+// (S1: dl → h1 → us1 → sz1). No auth is needed or sent for these
+// (they are outside /dl/).
 const DefaultPrimaryURL = "https://dl.superterra.online:7443/index.json"
-const DefaultFallbackURL = "https://us1.superterra.online:7443/index.json"
+const DefaultH1URL = "https://h1.superterra.online:7443/index.json"
+const DefaultUS1URL = "https://us1.superterra.online:7443/index.json"
+const DefaultSZ1URL = "https://sz1.superterra.online:7443/index.json"
+
+// DefaultFallbackURL is the old two-node name for the us1 index URL,
+// kept for compatibility; new code uses DefaultUS1URL.
+const DefaultFallbackURL = DefaultUS1URL
+
+// DefaultURLs is the authoritative index fetch order.
+var DefaultURLs = []string{DefaultPrimaryURL, DefaultH1URL, DefaultUS1URL, DefaultSZ1URL}
 
 // fetchTimeout is the per-node GET timeout (design §2: 30s).
 const fetchTimeout = 30 * time.Second
@@ -96,10 +106,9 @@ type Document struct {
 
 // Service fetches and ingests index documents into a store.
 type Service struct {
-	store       store.Store
-	httpClient  *http.Client
-	primaryURL  string
-	fallbackURL string
+	store      store.Store
+	httpClient *http.Client
+	urls       []string
 
 	mu          sync.Mutex
 	generatedAt string
@@ -117,15 +126,14 @@ func WithHTTPClient(c *http.Client) Option {
 	return func(s *Service) { s.httpClient = c }
 }
 
-// WithURLs overrides the primary/fallback index URLs (tests).
-func WithURLs(primary, fallback string) Option {
+// WithURLs overrides the index URLs tried in order (tests). At least
+// one URL is required; an empty call leaves the defaults in place.
+func WithURLs(urls ...string) Option {
 	return func(s *Service) {
-		if primary != "" {
-			s.primaryURL = primary
+		if len(urls) == 0 {
+			return
 		}
-		if fallback != "" {
-			s.fallbackURL = fallback
-		}
+		s.urls = append([]string(nil), urls...)
 	}
 }
 
@@ -133,10 +141,9 @@ func WithURLs(primary, fallback string) Option {
 // be open; the service never opens one itself.
 func NewService(st store.Store, opts ...Option) *Service {
 	s := &Service{
-		store:       st,
-		httpClient:  &http.Client{Timeout: fetchTimeout},
-		primaryURL:  DefaultPrimaryURL,
-		fallbackURL: DefaultFallbackURL,
+		store:      st,
+		httpClient: &http.Client{Timeout: fetchTimeout},
+		urls:       append([]string(nil), DefaultURLs...),
 	}
 	for _, o := range opts {
 		o(s)
@@ -178,23 +185,28 @@ func Validate(doc *Document) error {
 	return nil
 }
 
-// FetchIndex downloads the index document: primary node first,
-// fallback node on any failure (network, non-200, bad JSON, failed
-// validation). No X-App-Key or any other credential is sent: the
-// index is a public resource. Both nodes failing returns the last
-// error; the local store is left untouched.
+// FetchIndex downloads the index document: each node URL in order,
+// falling through to the next on any failure (network, non-200, bad
+// JSON, failed validation). No X-App-Key or any other credential is
+// sent: the index is a public resource. All nodes failing returns the
+// last error; the local store is left untouched.
 func (s *Service) FetchIndex(ctx context.Context) (*Document, error) {
-	doc, err := s.fetchURL(ctx, s.primaryURL)
-	if err == nil {
-		return doc, nil
+	var lastErr error
+	for i, url := range s.urls {
+		doc, err := s.fetchURL(ctx, url)
+		if err == nil {
+			return doc, nil
+		}
+		if i == 0 {
+			lastErr = fmt.Errorf("index: %s failed (%v)", url, err)
+		} else {
+			lastErr = fmt.Errorf("%v; %s failed (%w)", lastErr, url, err)
+		}
 	}
-	primaryErr := err
-	doc, err = s.fetchURL(ctx, s.fallbackURL)
-	if err != nil {
-		return nil, fmt.Errorf("index: primary %s failed (%v); fallback %s failed (%w)",
-			s.primaryURL, primaryErr, s.fallbackURL, err)
+	if lastErr == nil {
+		return nil, errors.New("index: no index URLs configured")
 	}
-	return doc, nil
+	return nil, lastErr
 }
 
 func (s *Service) fetchURL(ctx context.Context, url string) (*Document, error) {

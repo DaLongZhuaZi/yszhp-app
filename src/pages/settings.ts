@@ -20,11 +20,16 @@
 //                    never evicted by it.
 //   mirror_node      dl/us1, default dl. Applied with
 //                    Mirror.setPreferredNode: new downloads try the
-//                    chosen node first, the other stays as fallback.
-//                    Running downloads are unaffected. No live health
-//                    numbers exist behind this choice, so none are
-//                    shown. The index fetch (internal/index) has its
-//                    own dl-first order and is not reordered here.
+//                    chosen node first, the rest follow the
+//                    authoritative chain dl → h1 → us1 → sz1 (h1
+//                    shares dl's box and stays glued right after dl;
+//                    sz1 is slowest and last). Only dl/us1 are
+//                    offered as preferences; h1/sz1 are never first
+//                    choices. Running downloads are unaffected. No
+//                    live health numbers exist behind this choice, so
+//                    none are shown. The index fetch (internal/index)
+//                    has its own dl-first order and is not reordered
+//                    here.
 //
 // Account section: login is unavailable (M2, source station shut
 // down), so a guest snapshot is shown as "未登录（主站已停服，登录不
@@ -234,7 +239,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   // ---- Mirror node ----
   const nodeSec = createSection(
     "镜像节点",
-    "默认 dl。切换后新下载优先走所选节点，另一节点作为备用；进行中的下载不受影响。不展示节点实时健康状态。",
+    "默认 dl。切换后新下载优先走所选节点，其余节点按 dl → h1 → us1 → sz1 顺序备用（h1 与 dl 同机、紧跟 dl；sz1 最慢、排最后）；进行中的下载不受影响。不展示节点实时健康状态。",
   );
   let node: MirrorNode = DEFAULT_MIRROR_NODE;
   const nodeGroup = createOptionGroup<MirrorNode>(

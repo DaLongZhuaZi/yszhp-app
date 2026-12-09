@@ -1,13 +1,17 @@
 // Package mirror is the M2 download engine (design prep §3, adapted from
-// rewrite plan §4/§5): Go-side net/http transfer against the two live
+// rewrite plan §4/§5): Go-side net/http transfer against the four
 // mirror nodes, Range resume, node fallback, retry backoff, throttled
 // progress events and cold-start reconciliation.
 //
-// Nodes: primary https://dl.superterra.online:7443 (Huawei), fallback
-// https://us1.superterra.online:7443 (ECS). Auth is X-App-Key only
-// (config.AppKey, ldflags-injected); when empty the header is omitted and
-// there is NO Referer fallback. The dead origin (yszhp.gyrs.xyz) is never
-// contacted.
+// Nodes, in try order (S1, design dl → h1 → us1 → sz1): primary
+// https://dl.superterra.online:7443 (Huawei), h1 same Huawei box,
+// https://us1.superterra.online:7443 (ECS), and
+// https://sz1.superterra.online:7443 (Tencent Shenzhen, write-primary
+// and last fallback; its 7443 was not open at S1 time, so it only
+// ever costs one failed attempt at the tail of the chain). Auth is
+// X-App-Key only (config.AppKey, ldflags-injected); when empty the
+// header is omitted and there is NO Referer fallback. The dead origin
+// (yszhp.gyrs.xyz) is never contacted.
 //
 // Tasks persist in the download_tasks table (plan §4 DDL), managed here
 // through the store's DBProvider interface — internal/store is untouched.
@@ -46,15 +50,27 @@ import (
 	"yszhp-mygo-spike/internal/store"
 )
 
-// Node bases, in try order (design prep §3).
+// Node bases, in try order (design prep §3, S1: dl → h1 → us1 → sz1).
 const (
 	// PrimaryNode is the Huawei mirror.
 	PrimaryNode = "https://dl.superterra.online:7443"
+	// H1Node is the Huawei mirror's second hostname (same box as dl,
+	// so a dl failure is retried on the same machine under h1).
+	// Verified live at S1 time: GET /dl-health on h1:7443 → 200 "ok".
+	H1Node = "https://h1.superterra.online:7443"
 	// FallbackNode is the ECS mirror.
 	FallbackNode = "https://us1.superterra.online:7443"
+	// SZ1Node is the Tencent Shenzhen node (write primary, third
+	// fallback). Its TCP 7443 was not open at S1 time (curl
+	// /dl-health → empty reply, exit 52); it sits last in the chain,
+	// so it only costs one failed attempt when every node is down.
+	SZ1Node = "https://sz1.superterra.online:7443"
 )
 
-// DefaultRetryDelays is the backoff between attempts after both nodes
+// DefaultNodes is the authoritative node try-order.
+var DefaultNodes = []string{PrimaryNode, H1Node, FallbackNode, SZ1Node}
+
+// DefaultRetryDelays is the backoff between attempts after all nodes
 // failed (design prep §3): retry 1 after 1s, retry 2 after 3s, retry 3
 // after 9s; after the third retry the task stays failed.
 var DefaultRetryDelays = []time.Duration{time.Second, 3 * time.Second, 9 * time.Second}
@@ -124,9 +140,9 @@ var ErrTaskNotFound = errors.New("mirror: task not found")
 var errPaused = errors.New("mirror: paused")
 var errCanceled = errors.New("mirror: canceled")
 
-// errRetryable means both nodes failed for this attempt; the caller
+// errRetryable means all nodes failed for this attempt; the caller
 // applies the retry backoff.
-var errRetryable = errors.New("mirror: both nodes failed")
+var errRetryable = errors.New("mirror: all nodes failed")
 
 // Service is the Mirror binding. All methods are safe for concurrent use.
 type Service struct {
@@ -236,7 +252,7 @@ func NewService(st store.Store, opts ...Option) (*Service, error) {
 	}
 	s := &Service{
 		tasks:            ts,
-		nodes:            []string{PrimaryNode, FallbackNode},
+		nodes:            append([]string(nil), DefaultNodes...),
 		appKey:           config.AppKey,
 		maxConcurrent:    DefaultMaxConcurrent,
 		retryDelays:      append([]time.Duration(nil), DefaultRetryDelays...),
@@ -710,7 +726,15 @@ func (s *Service) runTask(t DownloadTask, epoch int64) {
 				s.persistStatus(&cur, StatusCanceled, "")
 			}
 			return
-		default: // errRetryable (or unexpected): both nodes failed.
+		case errors.Is(err, errNotFound):
+			// All nodes answered 404: the file was taken down or
+			// never existed. Fail at once with the taken-down
+			// message — no backoff retries, no requeue.
+			if cur, ok := s.ownsUnwind(t.ID, epoch, StatusFailed); ok {
+				s.persistStatus(&cur, StatusFailed, NotFoundMessage)
+			}
+			return
+		default: // errRetryable (or unexpected): all nodes failed.
 			// Re-read on the fresh row: this attempt may have been
 			// superseded (paused then resumed) while it was failing;
 			// only the attempt that still owns the row may schedule

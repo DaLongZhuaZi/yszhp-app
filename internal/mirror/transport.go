@@ -17,7 +17,7 @@ import (
 // downloadAttempt runs one attempt for a task: try each node in order
 // until one serves the file. Returns nil on completion (the completed row
 // is persisted here), errPaused/errCanceled when Pause/Cancel cut it
-// short, or an error (wrapping errRetryable) when both nodes failed.
+// short, or an error (wrapping errRetryable) when all nodes failed.
 //
 // Status handling (design prep §3):
 //   - 206: Content-Range start must equal the .part offset, else drop
@@ -25,13 +25,21 @@ import (
 //   - 200: server ignores Range; truncate .part and write from 0.
 //   - 416: .part already holds the whole file (size matches) -> promote
 //     to finished; otherwise drop .part and retry.
-//   - 403/404/5xx (and transport errors): try the next node.
+//   - 403/5xx (and transport errors): try the next node.
+//   - 404: try the next node too, but remember it — when every node
+//     answers 404 the attempt returns errNotFound (terminal, no
+//     retry backoff) instead of errRetryable.
 func (s *Service) downloadAttempt(t *DownloadTask) error {
 	ctx, cancel, done := s.registerAttempt(t.ID, context.Background())
 	defer done()
 	defer cancel()
 
 	var lastErr error
+	// allNotFound stays true only when every node answered 404: the
+	// file was taken down or never existed, so there is nothing a
+	// retry could fix (S1 1-5). Any other failure (403, 5xx,
+	// transport error) clears it and the attempt stays retryable.
+	allNotFound := true
 	// Snapshot the node order: SetPreferredNode may reorder it while
 	// an attempt is starting; the attempt keeps one consistent order.
 	for _, node := range s.nodeOrder() {
@@ -42,10 +50,14 @@ func (s *Service) downloadAttempt(t *DownloadTask) error {
 		case errors.Is(err, errPaused) || errors.Is(err, errCanceled):
 			return err
 		case errors.Is(err, errNodeFailed):
+			if !errors.Is(err, errNotFound) {
+				allNotFound = false
+			}
 			// Try the next node; remember the failure for the message.
 			lastErr = err
 			continue
 		default:
+			allNotFound = false
 			lastErr = err
 			continue
 		}
@@ -53,12 +65,29 @@ func (s *Service) downloadAttempt(t *DownloadTask) error {
 	if lastErr == nil {
 		lastErr = errors.New("no nodes configured")
 	}
+	if allNotFound {
+		// Terminal: no backoff retries, no requeue. runTask fails
+		// the task at once with the taken-down message.
+		return fmt.Errorf("%w: %v", errNotFound, lastErr)
+	}
 	return fmt.Errorf("%w: %v", errRetryable, lastErr)
 }
 
 // errNodeFailed marks one node as unusable for this attempt (HTTP error
 // status or transport failure); the caller moves to the next node.
 var errNodeFailed = errors.New("mirror: node failed")
+
+// errNotFound marks a 404 answer: the file does not exist on that
+// node. When every node in the chain answers 404, downloadAttempt
+// returns this (not errRetryable) so the task fails at once instead
+// of burning the 1s/3s/9s retry backoff.
+var errNotFound = errors.New("mirror: file not found (404)")
+
+// NotFoundMessage is the user-facing failure message for a task that
+// ended on all-node 404. downloads.ts shows the task ErrorMessage
+// verbatim next to the failed status, so this wording is what the
+// user reads — not the generic download-failure text.
+const NotFoundMessage = "文件已下架或不存在（可能被举报下架）"
 
 // tryNode performs a single-node download: at most two requests per node
 // (one restart after a Content-Range mismatch / 416-with-bad-part).
@@ -74,14 +103,16 @@ func (s *Service) tryNode(ctx context.Context, t *DownloadTask, node string) err
 			if errors.Is(err, errPaused) || errors.Is(err, errCanceled) {
 				return err
 			}
-			return fmt.Errorf("%w: %s: %v", errNodeFailed, node, err)
+			return fmt.Errorf("%w: %s: %w", errNodeFailed, node, err)
 		}
 		outcome, err := s.handleResponse(ctx, t, node, resp, offset)
 		switch outcome {
 		case outcomeDone:
 			return nil
 		case outcomeNodeFailed:
-			return fmt.Errorf("%w: %s: %v", errNodeFailed, node, err)
+			// %w on err keeps inner sentinels (e.g. errNotFound
+			// for a 404) visible to downloadAttempt via errors.Is.
+			return fmt.Errorf("%w: %s: %w", errNodeFailed, node, err)
 		case outcomeRestart:
 			continue // re-request on the same node (offset reset to 0)
 		case outcomePaused:
@@ -181,8 +212,13 @@ func (s *Service) handleResponse(ctx context.Context, t *DownloadTask, node stri
 		_ = os.Remove(t.PartPath)
 		t.DownloadedBytes = 0
 		return outcomeRestart, nil
-	case http.StatusForbidden, http.StatusNotFound:
+	case http.StatusForbidden:
 		return outcomeNodeFailed, fmt.Errorf("HTTP %d from %s", resp.StatusCode, node)
+	case http.StatusNotFound:
+		// 404 is tracked separately (errNotFound): when every node
+		// answers 404 the file is gone and the task must fail at
+		// once instead of retrying (see downloadAttempt).
+		return outcomeNodeFailed, fmt.Errorf("%w: HTTP 404 from %s", errNotFound, node)
 	default:
 		if resp.StatusCode >= 500 {
 			return outcomeNodeFailed, fmt.Errorf("HTTP %d from %s", resp.StatusCode, node)

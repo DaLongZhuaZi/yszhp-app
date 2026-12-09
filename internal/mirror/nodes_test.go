@@ -8,10 +8,11 @@ import (
 	"testing"
 )
 
-// hostStub is a RoundTripper that pretends to be both mirror nodes: the
-// us1 host serves the file (200), the dl host refuses (403). It records
-// every host hit in order, so tests can prove which node an attempt
-// tried first — with no network and no real credentials.
+// hostStub is a RoundTripper that pretends to be all four mirror
+// nodes: the us1 host serves the file (200), the dl/h1/sz1 hosts
+// refuse (403). It records every host hit in order, so tests can
+// prove which node an attempt tried first — with no network and no
+// real credentials.
 type hostStub struct {
 	mu   sync.Mutex
 	hits []string
@@ -64,33 +65,95 @@ func sameOrder(t *testing.T, got, want []string) {
 	}
 }
 
-func TestSetPreferredNodeOrder(t *testing.T) {
-	svc, _ := newTestService(t, nil, WithNodes(PrimaryNode, FallbackNode))
-	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, FallbackNode})
+func TestNodeBaseAcceptsAllNodes(t *testing.T) {
+	// S1 1-1: h1 and sz1 are legal node ids in the chain (they were
+	// unknown before S1); nodeBase maps each id to its base URL.
+	for id, want := range map[string]string{
+		NodeDL:  PrimaryNode,
+		NodeH1:  H1Node,
+		NodeUS1: FallbackNode,
+		NodeSZ1: SZ1Node,
+	} {
+		got, ok := nodeBase(id)
+		if !ok || got != want {
+			t.Errorf("nodeBase(%q) = %q, %v; want %q, true", id, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"", "DL", "us2", "dl.superterra.online:7443"} {
+		if _, ok := nodeBase(bad); ok {
+			t.Errorf("nodeBase(%q) must be unknown", bad)
+		}
+	}
+}
 
+func TestSetPreferredNodeOrder(t *testing.T) {
+	svc, _ := newTestService(t, nil, WithNodes(PrimaryNode, H1Node, FallbackNode, SZ1Node))
+	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
+
+	// Prefer us1: h1 stays glued right after dl.
 	if err := svc.SetPreferredNode("us1"); err != nil {
 		t.Fatalf("SetPreferredNode(us1): %v", err)
 	}
-	sameOrder(t, svc.nodeOrder(), []string{FallbackNode, PrimaryNode})
+	sameOrder(t, svc.nodeOrder(), []string{FallbackNode, PrimaryNode, H1Node, SZ1Node})
 
 	// Idempotent: preferring us1 again keeps the order.
 	if err := svc.SetPreferredNode("us1"); err != nil {
 		t.Fatalf("SetPreferredNode(us1) again: %v", err)
 	}
-	sameOrder(t, svc.nodeOrder(), []string{FallbackNode, PrimaryNode})
+	sameOrder(t, svc.nodeOrder(), []string{FallbackNode, PrimaryNode, H1Node, SZ1Node})
 
 	if err := svc.SetPreferredNode("dl"); err != nil {
 		t.Fatalf("SetPreferredNode(dl): %v", err)
 	}
-	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, FallbackNode})
+	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
 
-	// Unknown ids are rejected and the order is unchanged.
-	for _, bad := range []string{"", "h1", "DL", "us2", "dl.superterra.online:7443"} {
+	// Only dl/us1 may be preferred: h1 (same box as dl) and sz1
+	// (slowest node) are rejected as preferences, as are unknown ids,
+	// and the order is unchanged.
+	for _, bad := range []string{"", "h1", "sz1", "DL", "us2", "dl.superterra.online:7443"} {
 		if err := svc.SetPreferredNode(bad); err == nil {
 			t.Errorf("SetPreferredNode(%q) returned nil error", bad)
 		}
-		sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, FallbackNode})
+		sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
 	}
+}
+
+func TestFourNodeDefaultOrderFallsThroughToUS1(t *testing.T) {
+	stub := &hostStub{}
+	client := &http.Client{Transport: stub}
+	// No WithNodes: the service must default to dl → h1 → us1 → sz1.
+	svc, _ := newTestService(t, nil, WithHTTPClient(client))
+	sameOrder(t, svc.nodeOrder(), []string{PrimaryNode, H1Node, FallbackNode, SZ1Node})
+
+	const dlHost = "dl.superterra.online:7443"
+	const h1Host = "h1.superterra.online:7443"
+	const us1Host = "us1.superterra.online:7443"
+
+	// Default order: dl 403s, h1 403s, us1 serves; sz1 is never tried.
+	id, err := svc.Download("x/y.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := waitTaskStatus(t, svc, id, StatusCompleted)
+	if task.ActiveMirror != FallbackNode {
+		t.Errorf("ActiveMirror = %q, want %q", task.ActiveMirror, FallbackNode)
+	}
+	sameOrder(t, stub.hitHosts(), []string{dlHost, h1Host, us1Host})
+
+	// Prefer us1: the next download goes straight to us1, one hit only.
+	if err := svc.SetPreferredNode("us1"); err != nil {
+		t.Fatal(err)
+	}
+	stub.reset()
+	id2, err := svc.Download("x/z.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task2 := waitTaskStatus(t, svc, id2, StatusCompleted)
+	if task2.ActiveMirror != FallbackNode {
+		t.Errorf("ActiveMirror = %q, want %q", task2.ActiveMirror, FallbackNode)
+	}
+	sameOrder(t, stub.hitHosts(), []string{us1Host})
 }
 
 func TestSetPreferredNodeAffectsDownload(t *testing.T) {

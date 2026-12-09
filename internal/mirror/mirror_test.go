@@ -1057,3 +1057,64 @@ func TestStaleAttemptDoesNotClobberResume(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// statusServer answers every request with the given status code.
+func statusServer(t *testing.T, status int) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+	}))
+}
+
+// TestDownloadAll404FailsWithoutRetry (S1 1-5): when every node
+// answers 404 the file was taken down or never existed, so the task
+// must fail at once with the taken-down message — RetryCount stays 0
+// (no 1s/3s/9s backoff, no requeue).
+func TestDownloadAll404FailsWithoutRetry(t *testing.T) {
+	srv := statusServer(t, http.StatusNotFound)
+	svc, _ := newTestService(t, srv)
+	id, err := svc.Download("x/gone.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := waitTaskStatus(t, svc, id, StatusFailed)
+	if task.ErrorMessage != NotFoundMessage {
+		t.Errorf("ErrorMessage = %q, want %q", task.ErrorMessage, NotFoundMessage)
+	}
+	if task.RetryCount != 0 {
+		t.Errorf("RetryCount = %d, want 0 (all-404 must not retry)", task.RetryCount)
+	}
+	// Still failed and unretried after the backoff window has passed.
+	time.Sleep(100 * time.Millisecond)
+	again, err := svc.GetTask(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Status != StatusFailed || again.RetryCount != 0 {
+		t.Errorf("after 100ms: status=%s retries=%d, want failed/0", again.Status, again.RetryCount)
+	}
+}
+
+// TestDownloadMixed404Retries: a 404 on one node plus a 500 on
+// another is NOT an all-404 outcome — the attempt stays retryable
+// and the retry counter advances.
+func TestDownloadMixed404Retries(t *testing.T) {
+	srv404 := statusServer(t, http.StatusNotFound)
+	srv500 := statusServer(t, http.StatusInternalServerError)
+	svc, _ := newTestService(t, nil, WithNodes(srv404.URL, srv500.URL))
+	id, err := svc.Download("x/maybe.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, "task to retry", func() bool {
+		task, err := svc.GetTask(id)
+		return err == nil && task.RetryCount >= 1
+	})
+	task, err := svc.GetTask(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.ErrorMessage == NotFoundMessage {
+		t.Errorf("ErrorMessage must not be the taken-down message for a mixed 404/500 failure, got %q", task.ErrorMessage)
+	}
+}
