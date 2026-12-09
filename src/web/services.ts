@@ -148,23 +148,13 @@ export class WebServices {
     return {
       listDirectory: async (path: string, page: number, perPage: number): Promise<ListResult> => {
         const normalized = this.normalizePath(path);
-        let children = await this.db.listChildren(normalized);
-        if (children.length === 0 && !(await this.db.hasNodes())) {
+        let result = await this.db.listChildren(normalized, page, perPage);
+        if (result.total === 0 && !(await this.db.hasNodes())) {
           await this.harness.syncIndex(false);
-          children = await this.db.listChildren(normalized);
+          result = await this.db.listChildren(normalized, page, perPage);
         }
-        children.sort((a, b) =>
-          a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name),
-        );
-        const mapped = children.map((n) => this.toFsItem(n, normalized));
-        const total = mapped.length;
-        let items = mapped;
-        if (perPage > 0) {
-          const p = Math.max(1, page);
-          const start = (p - 1) * perPage;
-          items = mapped.slice(start, start + perPage);
-        }
-        return { items, total, readme: "", header: "" };
+        return { items: result.items.map((n) => this.toFsItem(n, normalized)),
+          total: result.total, readme: "", header: "" };
       },
       refreshDirectory: async (path: string, page: number, perPage: number): Promise<ListResult> => {
         await this.harness.syncIndex(true);

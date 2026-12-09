@@ -103,8 +103,8 @@ test("WebHarness index fetch terminates on gateway 404 and falls back on 5xx", a
   assert.equal(list[1]!.companionHas, false);
   assert.equal(await db.hasNodes(), true);
   const children = await db.listChildren(list[0]!.parentPath);
-  assert.equal(children.some((node) => node.fileId === 21), true);
-  assert.equal((await db.listChildren("/不存在")).length, 0);
+  assert.equal(children.items.some((node) => node.fileId === 21), true);
+  assert.equal((await db.listChildren("/不存在")).total, 0);
 });
 
 test("WebHarness S2 auth 90-day ceiling, preview gating, and chunked upload retry", async () => {
@@ -258,4 +258,29 @@ test("下载网关优先，故障切换后遇到 403 停止", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("目录每页最多 40 条且不混入同级目录的数据", async () => {
+  const db = new WebDB();
+  const harness = new WebHarness({ db });
+  const sample = {
+    path: "/课程/样本", parentPath: "/课程", name: "样本", isDir: false,
+  } as Awaited<ReturnType<typeof harness.getFileList>>[number];
+  await db.replaceNodes([
+    ...Array.from({ length: 85 }, (_, i) => ({
+      ...sample, path: "/课程/" + i, name: String(i).padStart(3, "0"),
+    })).reverse(),
+    { ...sample, path: "/课程/目录", name: "目录", isDir: true },
+    { ...sample, path: "/其他/文件", parentPath: "/其他" },
+  ]);
+  const service = new WebServices(harness).catalogBinding();
+  const first = await service.listDirectory("/课程", 1, 40);
+  const second = await service.listDirectory("/课程", 2, 40);
+  const third = await service.listDirectory("/课程", 3, 40);
+  assert.equal(first.total, 86);
+  assert.equal(first.items.length, 40);
+  assert.equal(first.items[0]?.isDir, true);
+  assert.equal(second.items[0]?.name, "039");
+  assert.equal(third.items.length, 6);
+  assert.equal((await service.listDirectory("/课程", 4, 40)).items.length, 0);
 });

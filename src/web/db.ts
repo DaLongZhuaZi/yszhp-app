@@ -10,7 +10,7 @@ import type {
 } from "../mygo";
 
 const DB_NAME = "yszhp_web_v1";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export type StoreName =
   | "fs_nodes"
@@ -34,6 +34,13 @@ const ALL_STORES: { name: StoreName; keyPath: string }[] = [
   { name: "settings", keyPath: "key" },
   { name: "auth_tokens", keyPath: "key" },
 ];
+
+function orderedNodes(nodes: Iterable<FsNode>) {
+  return [...nodes]
+    .sort((a, b) => Number(b.isDir) - Number(a.isDir) ||
+      a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
+    .map((node, directoryRank) => ({ ...node, directoryRank }));
+}
 
 export interface KVRecord {
   key: string;
@@ -70,6 +77,14 @@ export class WebDB {
           }
           const nodes = req.transaction!.objectStore("fs_nodes");
           if (!nodes.indexNames.contains("by_parent")) nodes.createIndex("by_parent", "parentPath");
+          if (!nodes.indexNames.contains("by_directory_order")) {
+            nodes.createIndex("by_directory_order", ["parentPath", "directoryRank"]);
+            // 升级事务内回填旧索引，失败时整个升级回滚。
+            const all = nodes.getAll();
+            all.onsuccess = () => {
+              for (const node of orderedNodes(all.result as FsNode[])) nodes.put(node);
+            };
+          }
         };
         req.onsuccess = () => {
           const db = req.result;
@@ -169,17 +184,35 @@ export class WebDB {
     });
   }
 
-  async listChildren(parentPath: string): Promise<FsNode[]> {
+  async listChildren(parentPath: string, page = 1, perPage = 0): Promise<{ items: FsNode[]; total: number }> {
     const db = await this.openIDB();
+    const offset = perPage > 0 ? (Math.max(page, 1) - 1) * perPage : 0;
     if (!db) {
-      return ([...this.memStore("fs_nodes").values()] as FsNode[])
+      const children = orderedNodes(this.memStore("fs_nodes").values() as Iterable<FsNode>)
         .filter((node) => node.parentPath === parentPath);
+      return { items: perPage > 0 ? children.slice(offset, offset + perPage) : children, total: children.length };
     }
     return new Promise((resolve, reject) => {
-      const req = db.transaction("fs_nodes").objectStore("fs_nodes")
-        .index("by_parent").getAll(IDBKeyRange.only(parentPath));
-      req.onsuccess = () => resolve(req.result as FsNode[]);
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction("fs_nodes");
+      const store = tx.objectStore("fs_nodes");
+      const count = store.index("by_parent").count(parentPath);
+      const range = IDBKeyRange.bound([parentPath, 0], [parentPath, Number.MAX_SAFE_INTEGER]);
+      const request = store.index("by_directory_order").openCursor(range);
+      const items: FsNode[] = [];
+      let skipped = false;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (!skipped && offset > 0) {
+          skipped = true;
+          cursor.advance(offset);
+          return;
+        }
+        items.push(cursor.value as FsNode);
+        if (perPage <= 0 || items.length < perPage) cursor.continue();
+      };
+      tx.oncomplete = () => resolve({ items, total: count.result });
+      tx.onabort = () => reject(tx.error);
     });
   }
 
@@ -195,7 +228,7 @@ export class WebDB {
       const tx = db.transaction("fs_nodes", "readwrite");
       const os = tx.objectStore("fs_nodes");
       os.clear();
-      for (const n of nodes) os.put(n);
+      for (const n of orderedNodes(nodes)) os.put(n);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

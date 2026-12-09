@@ -1,7 +1,7 @@
 // Catalog page: sidebar tree (root subjects) + file list.
 // Reads only the local index via Catalog.listDirectory (M2: the source
 // station is shut down, there is no remote listing any more). A
-// revisited path renders its session cache at once; the index itself
+// revisited path reads the current local page; the index itself
 // is refreshed only through the explicit "刷新索引" button, which
 // calls Catalog.refreshDirectory (whole-index re-fetch + rebuild).
 // The first visit shows skeleton rows. An empty local index at root
@@ -19,8 +19,6 @@ import { showToast } from "../components/toast";
 import { showLoginDialog } from "../components/login-dialog";
 import { listFavorites, recordRecentOpen, toggleFavorite } from "../services/library";
 
-// Session cache: path -> rows shown last time.
-const cache = new Map<string, FsItem[]>();
 let rootDirs: FsItem[] | null = null;
 let rootLoad: Promise<FsItem[]> | null = null;
 
@@ -362,65 +360,87 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
     });
   };
 
-  const load = () => {
-    const cached = cache.get(path);
-    if (cached) {
-      // Local index only: show cache at once. No background refresh —
-      // the index changes only via the explicit "刷新索引" action below.
-      renderRows(cached);
-      return;
-    }
-    skeleton(list);
-    void Catalog.listDirectory(path, 1, 0)
-      .then((res) => {
-        if (!alive) return;
-        cache.set(path, res.items);
-        renderRows(res.items);
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        errorState(
-          list,
-          err instanceof Error ? err.message : "目录加载失败",
-          load,
-        );
-      });
-  };
+  const pageSize = 40;
+  let currentPage = 1;
+  let total = 0;
+  let busy = false;
+  const controls = document.createElement("nav");
+  controls.setAttribute("aria-label", "目录分页");
+  const previous = document.createElement("button");
+  const next = document.createElement("button");
+  const summary = document.createElement("span");
+  summary.setAttribute("aria-live", "polite");
+  for (const button of [previous, next]) {
+    button.type = "button";
+    button.className = "btn";
+  }
+  previous.textContent = "上一页";
+  next.textContent = "下一页";
+  controls.append(previous, summary, next);
+  main.appendChild(controls);
 
-  // Manual index refresh: re-fetch the remote index and rebuild the
-  // local store, then re-list this directory. Explicit user action
-  // only — never automatic, never silent.
   const refreshBtn = document.createElement("button");
   refreshBtn.type = "button";
   refreshBtn.className = "btn refresh-index-btn";
   refreshBtn.textContent = "刷新索引";
-  refreshBtn.addEventListener("click", () => {
-    refreshBtn.disabled = true;
-    void Catalog.refreshDirectory(path, 1, 0)
-      .then((res) => {
-        if (!alive) return;
-        cache.set(path, res.items);
-        if (path === "/") {
-          rootDirs = null;
-          rootLoad = null;
-          void loadRootDirs().then((dirs) => {
-            if (alive) renderSidebar(dirs);
-          });
-        }
-        renderRows(res.items);
-        showToast("索引已刷新");
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        showToast(err instanceof Error ? err.message : "索引刷新失败");
-      })
-      .finally(() => {
-        refreshBtn.disabled = false;
-      });
-  });
   main.insertBefore(refreshBtn, list);
 
-  load();
+  function updateControls(): void {
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    summary.textContent = `第 ${currentPage} / ${pages} 页`;
+    previous.disabled = busy || currentPage <= 1;
+    next.disabled = busy || currentPage >= pages;
+    refreshBtn.disabled = busy;
+    // 保留焦点，避免最后一页或第一页的按钮从 DOM 中消失。
+    controls.hidden = pages === 1;
+  }
+
+  async function load(target = 1, refresh = false, initial = false): Promise<void> {
+    if (busy || !alive) return;
+    busy = true;
+    updateControls();
+    list.setAttribute("aria-busy", "true");
+    if (initial) skeleton(list);
+    try {
+      let res = refresh
+        ? await Catalog.refreshDirectory(path, 1, pageSize)
+        : await Catalog.listDirectory(path, target, pageSize);
+      // 索引更新可能缩短目录，回到现在有效的最后一页。
+      const last = Math.max(1, Math.ceil(res.total / pageSize));
+      if (target > last) {
+        target = last;
+        res = await Catalog.listDirectory(path, target, pageSize);
+      }
+      if (!alive) return;
+      currentPage = target;
+      total = res.total;
+      renderRows(res.items);
+      if (refresh) {
+        rootDirs = null;
+        rootLoad = null;
+        void loadRootDirs().then((dirs) => {
+          if (alive) renderSidebar(dirs);
+        }).catch(() => undefined);
+        showToast("索引已刷新");
+      }
+    } catch (err: unknown) {
+      if (!alive) return;
+      const message = err instanceof Error ? err.message : "目录加载失败";
+      if (initial) errorState(list, message, () => void load(1, false, true));
+      else showToast(message);
+    } finally {
+      if (alive) {
+        busy = false;
+        list.removeAttribute("aria-busy");
+        updateControls();
+      }
+    }
+  }
+
+  previous.addEventListener("click", () => void load(currentPage - 1));
+  next.addEventListener("click", () => void load(currentPage + 1));
+  refreshBtn.addEventListener("click", () => void load(1, true));
+  void load(1, false, true);
 
   return () => {
     alive = false;
