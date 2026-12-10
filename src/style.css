@@ -713,3 +713,23 @@ input {
     transition-duration: 0.01ms !important;
   }
 }
+.auth-modal {
+  box-sizing: border-box;
+  width: min(94vw, 480px);
+  max-height: 92vh;
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  padding: 12px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.auth-modal::backdrop { background: rgb(0 0 0 / .56); }
+.auth-modal > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+}
+.auth-modal > header p { margin: 0; color: var(--muted); }
+.auth-modal .auth-page { margin: 12px auto; padding: 0; }

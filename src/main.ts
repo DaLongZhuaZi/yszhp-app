@@ -8,7 +8,6 @@ import { renderSearchPage } from "./pages/search";
 import { renderDownloadsPage } from "./pages/downloads";
 import { renderUploadsPage } from "./pages/uploads";
 import { renderLibraryPage } from "./pages/library";
-import { renderLoginPage } from "./pages/login";
 import { renderPdfReaderPage } from "./pages/pdf-reader";
 import { renderOfficeViewerPage } from "./pages/office-viewer";
 import { applySavedSettings, renderSettingsPage } from "./pages/settings";
@@ -75,7 +74,19 @@ function render(route: Route): void {
   } else if (route.name === "library") {
     cleanup = renderLibraryPage(page);
   } else if (route.name === "login") {
-    cleanup = renderLoginPage(page);
+    let active = true;
+    let unload: (() => void) | undefined;
+    const loading = document.createElement("p");
+    loading.className = "muted";
+    loading.setAttribute("role", "status");
+    loading.textContent = "正在加载账号页面…";
+    page.replaceChildren(loading);
+    cleanup = () => { active = false; unload?.(); };
+    void import("./pages/login").then(({ renderLoginPage }) => {
+      if (active) unload = renderLoginPage(page);
+    }).catch(() => {
+      if (active) loading.textContent = "账号页面加载失败，请刷新重试。";
+    });
   } else if (route.name === "settings") {
     cleanup = renderSettingsPage(page);
   } else if (route.name === "storage") {
