@@ -13,8 +13,8 @@
 // Wiring (coordinator): route `#/pdf?remote=...` -> this page;
 // library.ts openDownloaded / downloads.ts row click navigate here
 // instead of openFile. See the M4 worker report for exact lines.
-import * as pdfjsLib from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?worker&url";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?worker&url";
 import { getBackTarget, navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -25,6 +25,9 @@ import {
 } from "../services/library";
 import { downloadFile, getTask, onDownloadProgress } from "../services/download";
 import { preparePdf, type PreparedFile } from "../services/reader";
+import { isWebRuntime } from "../platform/bridge";
+import { originalFileButton } from "../components/original-file";
+import "./pdf-reader.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -61,7 +64,7 @@ function clampPage(n: number, total: number): number {
   return Math.max(1, Math.min(total, Math.floor(n) || 1));
 }
 
-export function renderPdfReaderPage(container: HTMLElement, remotePath: string): () => void {
+export function renderPdfReaderPage(container: HTMLElement, remotePath: string, originalPath = remotePath): () => void {
   let alive = true;
   let seq = 0;
   let doc: PDFDoc | null = null;
@@ -91,6 +94,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   title.textContent = baseName(remotePath);
   title.title = remotePath;
   header.append(backBtn, title);
+  if (isWebRuntime()) header.append(originalFileButton(originalPath, baseName(originalPath)));
   root.appendChild(header);
 
   // ---- toolbar ----
@@ -179,8 +183,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "display:block;";
   const textLayerDiv = document.createElement("div");
-  textLayerDiv.style.cssText =
-    "position:absolute;left:0;top:0;overflow:hidden;line-height:1;text-align:initial;";
+  textLayerDiv.className = "pdf-text-layer";
   holder.append(canvas, textLayerDiv);
   viewer.appendChild(holder);
   main.append(outlineAside, viewer);
@@ -262,15 +265,8 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   const highlightQuery = (query: string): void => {
     const q = query.toLowerCase();
-    if (q === "") return;
     for (const span of textLayerDiv.querySelectorAll("span")) {
-      // Text layer spans must stay transparent (the canvas already
-      // draws the glyphs); only the search match gets a background.
-      span.style.color = "transparent";
-      span.style.backgroundColor = "transparent";
-      if ((span.textContent ?? "").toLowerCase().includes(q)) {
-        span.style.backgroundColor = "rgba(255, 213, 74, 0.55)";
-      }
+      span.toggleAttribute("data-search-match", q !== "" && (span.textContent ?? "").toLowerCase().includes(q));
     }
   };
 
@@ -292,13 +288,16 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     const fitScale = zoomMode === "width" ? wrapW / base.width : Math.min(wrapW / base.width, wrapH / base.height);
     const scale = fitScale * zoomFactor;
     const viewport = page.getViewport({ scale });
-    const dpr = window.devicePixelRatio || 1;
+    // Keep backing-store dimensions within common mobile WebView limits.
+    const dpr = Math.min(window.devicePixelRatio || 1, 4096 / viewport.width,
+      4096 / viewport.height, Math.sqrt(12_000_000 / (viewport.width * viewport.height)));
     canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
     canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
     canvas.style.width = `${viewport.width}px`;
     canvas.style.height = `${viewport.height}px`;
     holder.style.width = `${viewport.width}px`;
     holder.style.height = `${viewport.height}px`;
+    textLayerDiv.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
     textLayerDiv.style.width = `${viewport.width}px`;
     textLayerDiv.style.height = `${viewport.height}px`;
     const ctx = canvas.getContext("2d");
@@ -344,6 +343,14 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     );
   };
 
+  const paintPage = (pageNum: number): void => {
+    void renderPage(pageNum).catch((err: unknown) => {
+      if (!alive) return;
+      setStatus("无法渲染此页。你可以下载原文件后用其他应用打开。");
+      showToast(err instanceof Error ? `渲染失败：${err.message}` : "渲染失败");
+    });
+  };
+
   const goTo = (pageNum: number): void => {
     const target = clampPage(pageNum, totalPages);
     if (totalPages === 0) return;
@@ -352,10 +359,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     prevBtn.disabled = target <= 1;
     nextBtn.disabled = target >= totalPages;
     scheduleSave(target);
-    void renderPage(target).catch((err: unknown) => {
-      if (!alive) return;
-      showToast(err instanceof Error ? `渲染失败：${err.message}` : "渲染失败");
-    });
+    paintPage(target);
   };
 
   prevBtn.addEventListener("click", () => goTo(currentPage - 1));
@@ -366,20 +370,20 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   fitWidthBtn.addEventListener("click", () => {
     zoomMode = "width";
     zoomFactor = 1;
-    void renderPage(currentPage);
+    paintPage(currentPage);
   });
   fitPageBtn.addEventListener("click", () => {
     zoomMode = "page";
     zoomFactor = 1;
-    void renderPage(currentPage);
+    paintPage(currentPage);
   });
   zoomInBtn.addEventListener("click", () => {
     zoomFactor = Math.min(8, zoomFactor * 1.25);
-    void renderPage(currentPage);
+    paintPage(currentPage);
   });
   zoomOutBtn.addEventListener("click", () => {
     zoomFactor = Math.max(0.25, zoomFactor / 1.25);
-    void renderPage(currentPage);
+    paintPage(currentPage);
   });
   outlineBtn.addEventListener("click", () => {
     outlineAside.style.display = outlineAside.style.display === "none" ? "" : "none";
@@ -390,7 +394,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     if (show) searchInput.focus();
     else {
       activeQuery = "";
-      void renderPage(currentPage);
+      paintPage(currentPage);
     }
   });
 
@@ -512,7 +516,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       searchResults.appendChild(b);
     }
     // Re-render the current page so the highlight applies to it.
-    void renderPage(currentPage);
+    paintPage(currentPage);
   };
   searchBtn.addEventListener("click", () => {
     const q = searchInput.value.trim();
@@ -630,14 +634,31 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     showState("loading", "正在加载 PDF…", prepared.sizeBytes > 0 ? formatSize(prepared.sizeBytes) : undefined);
     let loadingTaskLocal: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
-      loadingTaskLocal = pdfjsLib.getDocument({
-        url: prepared.fileUrl,
+      const resources = {
         cMapUrl: "/cmaps/",
         cMapPacked: true,
         standardFontDataUrl: "/standard_fonts/",
-      });
+        wasmUrl: "/wasm/",
+        iccUrl: "/iccs/",
+      };
+      loadingTaskLocal = pdfjsLib.getDocument({ ...resources, url: prepared.fileUrl });
       loadingTask = loadingTaskLocal;
-      doc = await loadingTaskLocal.promise;
+      try {
+        doc = await loadingTaskLocal.promise;
+      } catch (error) {
+        // Some WebViews cannot fetch a local Blob from inside the worker.
+        // Keep retry memory bounded and preserve original-file access.
+        if (!alive || !prepared.fileUrl.startsWith("blob:") || prepared.sizeBytes > 64 * 1024 * 1024 ||
+            !(error instanceof Error) || !/fetch|network|load/i.test(error.message) || /worker/i.test(error.message)) throw error;
+        await loadingTaskLocal.destroy();
+        const response = await fetch(prepared.fileUrl);
+        if (!response.ok || !alive) throw error;
+        const data = new Uint8Array(await response.arrayBuffer());
+        if (!alive) return;
+        loadingTaskLocal = pdfjsLib.getDocument({ ...resources, data });
+        loadingTask = loadingTaskLocal;
+        doc = await loadingTaskLocal.promise;
+      }
     } catch (err) {
       if (!alive) return;
       let message: string;
@@ -689,7 +710,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       resizeObserver = new ResizeObserver(() => {
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => {
-          if (alive && doc) void renderPage(currentPage);
+          if (alive && doc) paintPage(currentPage);
         }, 150);
       });
       resizeObserver.observe(viewer);

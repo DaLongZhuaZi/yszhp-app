@@ -1,3 +1,5 @@
+import { originalFileButton } from "../components/original-file";
+import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Library page: offline files from Library.listOffline, storage info,
 // in-library search (Search.searchLocal with onlyOffline=true), subject
@@ -257,6 +259,7 @@ export function renderLibraryPage(container: HTMLElement): () => void {
         },
       );
       row.appendChild(starButton(f.remotePath, name, false, f.subject || subjectOf(f.remotePath), f.sizeBytes));
+      if (isWebRuntime()) row.append(originalFileButton(f.remotePath, name, f.localPath, true));
       list.appendChild(row);
     });
   };

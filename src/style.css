@@ -953,3 +953,8 @@ a:focus-visible {
   border-bottom: 1px solid var(--hairline);
 }
 #tabs > .site-brand { display: none; }
+
+.original-file { flex: none; white-space: nowrap; }
+.file-row .original-file { padding-inline: 8px; min-height: 34px; }
+.document-original { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.document-original p { margin: 0; }

@@ -18,7 +18,7 @@ export type Route =
   | { name: "login" }
   | { name: "settings" }
   | { name: "storage" }
-  | { name: "pdf"; remote: string }
+  | { name: "pdf"; remote: string; original?: string }
   | { name: "office"; remote: string };
 
 export function parseHash(hash: string): Route {
@@ -47,7 +47,7 @@ export function parseHash(hash: string): Route {
     return { name: "storage" };
   }
   if (pathPart === "/pdf") {
-    return { name: "pdf", remote: params.get("remote") ?? "" };
+    return { name: "pdf", remote: params.get("remote") ?? "", original: params.get("original") || undefined };
   }
   if (pathPart === "/office") {
     return { name: "office", remote: params.get("remote") ?? "" };
@@ -64,8 +64,8 @@ export function searchUrl(q: string): string {
   return q === "" ? "#/search" : `#/search?q=${encodeURIComponent(q)}`;
 }
 
-export function pdfUrl(remotePath: string): string {
-  return `#/pdf?remote=${encodeURIComponent(remotePath)}`;
+export function pdfUrl(remotePath: string, original?: string): string {
+  return `#/pdf?remote=${encodeURIComponent(remotePath)}` + (original ? `&original=${encodeURIComponent(original)}` : "");
 }
 
 export function officeUrl(remotePath: string): string {

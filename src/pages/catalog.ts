@@ -1,3 +1,5 @@
+import { originalFileButton } from "../components/original-file";
+import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Catalog page: sidebar tree (root subjects) + file list.
 // Reads only the local index via Catalog.listDirectory (M2: the source
@@ -395,6 +397,7 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
         })();
       });
       row.appendChild(star);
+      if (!it.isDir && isWebRuntime()) row.append(originalFileButton(remotePath, it.name, undefined, true));
 
       if (!it.isDir && it.fileId && it.fileId > 0) {
         const shareBtn = document.createElement("button");

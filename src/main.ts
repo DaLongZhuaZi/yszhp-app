@@ -103,7 +103,7 @@ function render(route: Route): void {
   } else if (route.name === "storage") {
     void loadPage(id, route, () => import("./pages/storage").then(({ renderStoragePage }) => () => renderStoragePage(page)));
   } else if (route.name === "pdf") {
-    void loadPage(id, route, () => import("./pages/pdf-reader").then(({ renderPdfReaderPage }) => () => renderPdfReaderPage(page, route.remote)));
+    void loadPage(id, route, () => import("./pages/pdf-reader").then(({ renderPdfReaderPage }) => () => renderPdfReaderPage(page, route.remote, route.original)));
   } else if (route.name === "office") {
     void loadPage(id, route, () => import("./pages/office-viewer").then(({ renderOfficeViewerPage }) => () => renderOfficeViewerPage(page, route.remote)));
   }

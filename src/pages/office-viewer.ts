@@ -1,3 +1,5 @@
+import { originalFileButton } from "../components/original-file";
+import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Office viewer page: the M4 four-level chain (plan §5, Flutter
 // office_viewer_page.dart), in the same order as Flutter:
@@ -44,7 +46,7 @@ import { pageHeader } from "../components/page-header";
 // shell DefaultApp/PreviewItem return ErrUnsupported). The user picks
 // WPS / Microsoft Office / any target in the chooser.
 import { Catalog, Harness, Office, type FsItem } from "../platform/bridge";
-import { catalogUrl, getBackTarget, navigate } from "../router";
+import { catalogUrl, getBackTarget, navigate, pdfUrl } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
 import { downloadFile, downloadPreviewFile, getTask, onDownloadProgress } from "../services/download";
@@ -122,6 +124,15 @@ export function renderOfficeViewerPage(
   page.append(topBack);
   const heading = pageHeader(baseName(remotePath), remotePath);
   page.append(heading);
+  if (isWebRuntime()) {
+    const original = document.createElement("div");
+    original.className = "document-original";
+    const hint = document.createElement("p");
+    hint.className = "muted";
+    hint.textContent = "下载后可用你选的应用打开。";
+    original.append(originalFileButton(remotePath, baseName(remotePath)), hint);
+    page.append(original);
+  }
   const sub = heading.querySelector("p")!;
 
   const status = document.createElement("p");
@@ -387,7 +398,7 @@ export function renderOfficeViewerPage(
         void ensureDownloaded(companion, compSize, compName, companionLocal || undefined, "preview")
           .then((local) => {
             if (!alive) return;
-            if (local) navigate(`#/pdf?remote=${encodeURIComponent(companion)}`);
+            if (local) navigate(pdfUrl(companion, remotePath));
           })
           .finally(() => {
             if (alive) setBusy(false);
@@ -429,10 +440,11 @@ export function renderOfficeViewerPage(
       });
       l2.appendChild(l2Status);
     } else {
-      mutedLine(l2, "暂无在线预览（该文件无服务端伴生 PDF），请使用下方「下载并用本地办公软件打开」查看。");
+      mutedLine(l2, "暂无在线预览（该文件无服务端伴生 PDF），可下载原文件并用你选的应用查看。");
     }
 
     // ---- L3: download + open locally ----
+    if (isWebRuntime()) return;
     const l3 = makeSection("③ 下载原文件并用本地办公软件打开");
     mutedLine(l3, "大于 50MB 下载前会先确认；打开后在系统列表里选择 WPS / Microsoft Office 等应用。");
     actionButton(l3, "下载并用本地办公软件打开", () => {

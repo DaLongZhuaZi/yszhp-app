@@ -1,3 +1,5 @@
+import { originalFileButton } from "../components/original-file";
+import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Search page: debounced search box -> Search.searchLocal (local
 // SQLite/FTS index only, M2). Remote search is dead with the source
@@ -135,8 +137,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
       return;
     }
     items.forEach((it, i) => {
-      results.appendChild(
-        createFileRow(
+      const row = createFileRow(
           {
             name: it.name,
             size: it.size,
@@ -160,8 +161,9 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
               }
             },
           },
-        ),
       );
+      if (!it.isDir && isWebRuntime()) row.append(originalFileButton(it.path, it.name, undefined, true));
+      results.append(row);
     });
   };
 
