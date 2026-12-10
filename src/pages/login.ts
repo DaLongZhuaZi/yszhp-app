@@ -55,7 +55,7 @@ export function renderLoginPage(container: HTMLElement, onSignedIn?: () => void)
 
   const shell = document.createElement("section");
   shell.className = "auth-page";
-  shell.innerHTML = '<div class="auth-brand"><span aria-hidden="true"></span>云上资料库</div><div class="auth-panel"></div>';
+  shell.innerHTML = '<div class="auth-brand"><img src="/brand/logo.webp" alt="" width="40" height="30">云上资料库</div><div class="auth-panel"></div>';
   container.replaceChildren(shell);
   const panel = shell.querySelector<HTMLElement>(".auth-panel")!;
 

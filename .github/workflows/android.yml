@@ -4,7 +4,7 @@ name: Android app build
 # TX_2 (Windows) is not used for builds; it is only for running/verification.
 on:
   push:
-    branches: [mygo-app, feat/client-alignment, codex/web-directory-index]
+    branches: [main, mygo-app, feat/client-alignment, codex/web-directory-index]
   workflow_dispatch:
 
 jobs:

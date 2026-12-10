@@ -13,13 +13,7 @@
   font-weight: 650;
   letter-spacing: .03em;
 }
-.auth-brand > span {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--accent);
-  transform: rotate(-12deg);
-  border-radius: 4px;
-}
+.auth-brand img { object-fit: contain; }
 .auth-panel {
   border: 1px solid var(--hairline);
   border-radius: 24px;

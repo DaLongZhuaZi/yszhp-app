@@ -13,7 +13,7 @@ name: Windows app build
 # yszhp-setup-<version>-amd64.exe. The whole directory is uploaded.
 on:
   push:
-    branches: [mygo-app, feat/client-alignment, codex/web-directory-index]
+    branches: [main, mygo-app, feat/client-alignment, codex/web-directory-index]
   workflow_dispatch:
 
 jobs:

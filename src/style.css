@@ -936,3 +936,20 @@ a:focus-visible {
   .reader-outline { flex: auto; max-height: 28vh; }
   .reader-viewport { flex: auto; }
 }
+
+.site-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: 700;
+}
+.site-brand img { object-fit: contain; }
+.site-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mobile-brand {
+  padding: 10px clamp(12px, 3vw, 28px);
+  background: var(--card);
+  border-bottom: 1px solid var(--hairline);
+}
+#tabs > .site-brand { display: none; }

@@ -5,7 +5,7 @@ const shell = new URL("index.html", scope);
 
 function staticAsset(url) {
   return url.origin === scope.origin && !url.search &&
-    url.pathname.startsWith(scope.pathname + "assets/");
+    (url.pathname.startsWith(scope.pathname + "assets/") || url.pathname.startsWith(scope.pathname + "brand/"));
 }
 
 async function saveShell(cache, response) {

@@ -39,15 +39,8 @@
     border-right: 1px solid var(--hairline);
   }
 
-  /* 侧栏标题（纯 CSS，不动 index.html 的 DOM 结构）。 */
-  #tabs::before {
-    content: "云上资料库";
-    display: block;
-    padding: 8px 12px 12px;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--fg);
-  }
+  #tabs > .site-brand { display: flex; padding: 8px; margin-bottom: 10px; }
+  .mobile-brand { display: none; }
 
   #tabs button {
     flex: none;
