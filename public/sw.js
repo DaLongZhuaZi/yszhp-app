@@ -1,4 +1,4 @@
-const CACHE_NAME = "yszhp-web-static-v1";
+const CACHE_NAME = "yszhp-web-static-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -25,6 +25,13 @@ self.addEventListener("fetch", (event) => {
   // Never intercept API calls, /dl/ downloads, or cross-origin requests.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/dl/") || url.pathname === "/index.json") {
+    return;
+  }
+  if (url.pathname === "/auth-challenge.html" || url.pathname === "/auth-challenge.js") return;
+  if (req.mode === "navigate") {
+    event.respondWith(fetch(req).catch(async () => {
+      return (await caches.match("./index.html")) ?? Response.error();
+    }));
     return;
   }
   event.respondWith(
