@@ -16,14 +16,21 @@ export function mountTurnstile(container: HTMLElement, action: "login" | "regist
   const frame = document.createElement("iframe");
   frame.src = CHALLENGE_URL;
   frame.title = "人机验证";
-  frame.style.cssText = "width:100%;height:145px;border:0";
+  frame.style.cssText = "display:block;width:100%;height:65px;border:0;background:transparent";
   const receive = (event: MessageEvent) => {
     if (event.origin !== CHALLENGE_ORIGIN || event.source !== frame.contentWindow || !event.data) return;
+    if (event.data.type === "yszhp-turnstile-resize") {
+      const height = event.data.height;
+      if (Number.isInteger(height) && height >= 0 && height <= 400) {
+        frame.style.height = `${Math.max(65, height)}px`;
+      }
+      return;
+    }
     token = event.data.type === "yszhp-turnstile-token" && typeof event.data.token === "string" &&
       event.data.token.length <= 2048 ? event.data.token : "";
     status.textContent = token ? "人机验证通过。" : "验证失效或加载失败，请重试。";
   };
-  const start = () => frame.contentWindow?.postMessage({ type: "yszhp-turnstile-start", sitekey: key, action }, CHALLENGE_ORIGIN);
+  const start = () => frame.contentWindow?.postMessage({ type: "yszhp-turnstile-start", sitekey: key, action, theme: document.documentElement.dataset.theme }, CHALLENGE_ORIGIN);
   window.addEventListener("message", receive);
   frame.addEventListener("load", start);
   const retry = document.createElement("button");

@@ -1,4 +1,4 @@
-const CACHE_NAME = "yszhp-web-static-v2";
+const CACHE_NAME = "yszhp-web-static-v3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
