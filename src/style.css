@@ -20,7 +20,13 @@
   --accent: oklch(0.6 0.21 24);
   --accent-soft: color-mix(in oklab, var(--accent) 9%, transparent);
   --on-accent: #ffffff;
-  --tab-h: 56px;
+  --tab-h: 64px;
+  --surface-radius: 20px;
+  --control-radius: 11px;
+  --surface-padding: clamp(14px, 2.5vw, 22px);
+  --control-border: color-mix(in srgb, var(--muted) 34%, transparent);
+  --surface-shadow: 0 12px 36px rgb(0 0 0 / .07);
+  --surface-tint: linear-gradient(155deg, var(--accent-soft), transparent 125px);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -105,10 +111,12 @@ input {
 }
 
 .btn {
+  min-height: 40px;
   padding: 0.55rem 1.1rem;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--on-accent);
+  border-radius: var(--control-radius);
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 650;
 }
 
 .btn:active {
@@ -130,9 +138,10 @@ input {
 
 #app #page {
   flex: 1;
-  width: min(960px, 100%);
+  box-sizing: border-box;
+  width: min(1080px, 100%);
   margin: 0 auto;
-  padding: 1rem 1rem calc(var(--tab-h) + 1rem);
+  padding: clamp(14px, 3vw, 30px) clamp(12px, 3vw, 28px) calc(var(--tab-h) + 24px);
 }
 
 #tabs {
@@ -149,13 +158,16 @@ input {
 
 #tabs button {
   flex: 1;
-  border-radius: 0;
+  min-width: 0;
+  border-radius: var(--control-radius);
   color: var(--muted);
   font-size: 13px;
 }
 
 #tabs button.active {
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 660;
 }
 
 /* ---- File row (trackRow) ---- */
@@ -255,14 +267,15 @@ input {
 /* ---- Catalog: sidebar + list ---- */
 .catalog-layout {
   display: grid;
-  grid-template-columns: 200px 1fr;
-  gap: 12px;
+  grid-template-columns: minmax(155px, 200px) minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 
 .sidebar {
-  background: var(--sidebar);
-  border-radius: 12px;
+  background: var(--surface-tint), var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--surface-radius);
   padding: 12px 8px;
   position: sticky;
   top: 12px;
@@ -349,18 +362,19 @@ input {
 .search-page {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
+  min-width: 0;
 }
 
 .search-box {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 9px;
-  background: var(--hover);
-  border: 1px solid var(--hairline);
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: var(--control-radius);
+  background: var(--card);
+  border: 1px solid var(--control-border);
   transition:
     background-color 120ms ease-out,
     border-color 120ms ease-out,
@@ -660,9 +674,10 @@ input {
 }
 
 .option-btn {
+  min-height: 40px;
   padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
+  border-radius: var(--control-radius);
+  border: 1px solid var(--control-border);
   background: var(--card);
   font-size: 13.5px;
 }
@@ -733,3 +748,109 @@ input {
 }
 .auth-modal > header p { margin: 0; color: var(--muted); }
 .auth-modal .auth-page { margin: 12px auto; padding: 0; }
+
+.page-heading {
+  margin-block: 0 8px;
+  min-width: 0;
+}
+.page-heading h1 {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 34px);
+  line-height: 1.18;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+.page-heading p { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.catalog-layout { margin-top: 16px; }
+
+.surface {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--surface-padding);
+  border: 1px solid var(--hairline);
+  border-radius: var(--surface-radius);
+  background: var(--card);
+  box-shadow: var(--surface-shadow);
+}
+.settings-section,
+.upload-form { background: var(--surface-tint), var(--card); }
+.settings-section h2,
+.storage-section h2,
+.upload-form h2 { font-size: 17px; margin: 0; }
+.settings-page { gap: 14px; }
+.settings-desc { margin-top: 6px; }
+.storage-summary { color: var(--muted); }
+.storage-section + .storage-section { margin-top: 12px; }
+.upload-form { display: grid; gap: 10px; }
+.upload-form > p { margin-block: 0; }
+.upload-form > .btn { justify-self: start; }
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ui-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 16px;
+}
+.ui-input::file-selector-button {
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 9px;
+  margin-inline-end: 8px;
+  color: var(--fg);
+  background: var(--accent-soft);
+  font: inherit;
+}
+.reader-heading,
+.reader-toolbar { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }
+.reader-toolbar { flex-wrap: wrap; }
+.reader-heading h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(18px, 3vw, 24px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.file-list { gap: 6px; }
+.file-row {
+  min-width: 0;
+  min-height: 58px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--card);
+}
+.centered-state { border: 1px dashed var(--control-border); border-radius: var(--surface-radius); }
+#tabs { box-sizing: border-box; padding: 6px clamp(4px, 3vw, 20px); gap: 3px; }
+#app :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#app button:disabled:not(.crumb) { cursor: default; opacity: .60; }
+
+@media (max-width: 640px) {
+  #tabs button { font-size: 12px; }
+  .reader-heading, .reader-toolbar { padding: 8px; }
+  .file-row { gap: 8px; }
+}
+
+.reader-body { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.reader-outline { flex: 0 0 min(220px, 30%); max-height: 70vh; overflow: auto; padding: 10px; }
+.reader-viewport { flex: 1; min-width: 0; overflow: auto; max-height: 70vh; position: relative; }
+
+@media (max-width: 640px) {
+  .reader-body { flex-direction: column; align-items: stretch; }
+  .reader-outline { flex: auto; max-height: 28vh; }
+  .reader-viewport { flex: auto; }
+}

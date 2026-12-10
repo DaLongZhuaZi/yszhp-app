@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Settings page (M5, plan §5 settings_page, C-M19 key table).
 //
 // Three settings, all persisted in the Preferences plugin through the
@@ -158,7 +159,7 @@ function createSection(title: string, desc: string): {
   body: HTMLElement;
 } {
   const section = document.createElement("section");
-  section.className = "settings-section";
+  section.className = "settings-section surface";
   const h = document.createElement("h2");
   h.textContent = title;
   const p = document.createElement("p");
@@ -185,9 +186,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   page.innerHTML = "";
   const el = document.createElement("div");
   el.className = "settings-page";
-  const h = document.createElement("h1");
-  h.className = "settings-title";
-  h.textContent = "设置";
+  const h = pageHeader("设置");
   el.appendChild(h);
 
   // ---- Theme ----

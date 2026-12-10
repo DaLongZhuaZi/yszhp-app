@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 import {
   Harness,
   events,
@@ -29,22 +30,18 @@ export function renderUploadsPage(container: HTMLElement): () => void {
   const wrap = document.createElement("div");
   wrap.className = "search-page";
 
-  const head = document.createElement("h2");
-  head.textContent = "上传与我的贡献";
-  wrap.appendChild(head);
+  wrap.append(pageHeader("上传与贡献"));
 
   // ---- Upload card ----
   const uploadCard = document.createElement("section");
-  uploadCard.style.cssText =
-    "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:14px;margin:12px 0;";
+  uploadCard.className = "surface upload-form";
 
-  const upTitle = document.createElement("div");
-  upTitle.style.cssText = "font-weight:600;margin-bottom:6px;";
+  const upTitle = document.createElement("h2");
   upTitle.textContent = "上传新资料";
   const upHint = document.createElement("p");
   upHint.className = "muted";
   upHint.textContent =
-    "仅需上传原文件（Office 文件将由服务端自动生成伴生预览 PDF）。4MB 分片并发上传，支持断点续传。";
+    "上传原文件即可。Office 文件会自动生成预览，上传支持断点续传。";
   uploadCard.append(upTitle, upHint);
 
   let selectedWebFile: File | null = null;
@@ -54,7 +51,8 @@ export function renderUploadsPage(container: HTMLElement): () => void {
   if (isWebRuntime()) {
     fileInput = document.createElement("input");
     fileInput.type = "file";
-    fileInput.style.cssText = "display:block;margin:8px 0;";
+    fileInput.className = "ui-input";
+    fileInput.setAttribute("aria-label", "选择上传文件");
     fileInput.addEventListener("change", () => {
       selectedWebFile = fileInput?.files?.[0] ?? null;
     });
@@ -63,16 +61,16 @@ export function renderUploadsPage(container: HTMLElement): () => void {
     pathInput = document.createElement("input");
     pathInput.type = "text";
     pathInput.placeholder = "输入本地文件完整路径，例如 D:\\notes\\高数期末.pdf";
-    pathInput.style.cssText =
-      "width:100%;padding:8px 10px;margin:8px 0;border:1px solid var(--hairline);border-radius:6px;background:var(--bg);color:var(--fg);box-sizing:border-box;";
+    pathInput.className = "ui-input";
+    pathInput.setAttribute("aria-label", "本地文件路径");
     uploadCard.appendChild(pathInput);
   }
 
   const nameInput = document.createElement("input");
   nameInput.type = "text";
   nameInput.placeholder = "可选：自定义上传文件名（含扩展名）";
-  nameInput.style.cssText =
-    "width:100%;padding:8px 10px;margin:0 0 8px 0;border:1px solid var(--hairline);border-radius:6px;background:var(--bg);color:var(--fg);box-sizing:border-box;";
+  nameInput.className = "ui-input";
+  nameInput.setAttribute("aria-label", "自定义文件名（选填）");
   uploadCard.appendChild(nameInput);
 
   const uploadBtn = document.createElement("button");
@@ -96,7 +94,7 @@ export function renderUploadsPage(container: HTMLElement): () => void {
 
   // ---- My uploads list ----
   const mineHead = document.createElement("div");
-  mineHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;";
+  mineHead.className = "section-heading";
   const mineTitle = document.createElement("h3");
   mineTitle.style.margin = "0";
   mineTitle.textContent = "我的上传";

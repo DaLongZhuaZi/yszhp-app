@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Library page: offline files from Library.listOffline, storage info,
 // in-library search (Search.searchLocal with onlyOffline=true), subject
 // filter chips, recent opens, and favorite stars.
@@ -64,11 +65,11 @@ export function renderLibraryPage(container: HTMLElement): () => void {
 
   const page = document.createElement("div");
   page.className = "search-page";
+  page.append(pageHeader("离线库"));
 
   // ---- storage bar (top) ----
   const storageBar = document.createElement("div");
-  storageBar.className = "muted";
-  storageBar.style.cssText = "margin:4px 2px 10px;font-size:13px;line-height:1.6;";
+  storageBar.className = "surface storage-summary";
   page.appendChild(storageBar);
 
   const loadStorage = () => {

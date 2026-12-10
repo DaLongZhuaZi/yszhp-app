@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Storage management page (M5, plan §5 settings_page +
 // storage_management_page, §7 M5 acceptance, §7 edge case "清缓存时
 // 正在下载").
@@ -85,9 +86,7 @@ export function renderStoragePage(container: HTMLElement): () => void {
   const page = document.createElement("div");
   page.className = "search-page";
 
-  const head = document.createElement("h2");
-  head.textContent = "存储管理";
-  page.appendChild(head);
+  page.append(pageHeader("存储管理"));
 
   const back = document.createElement("button");
   back.type = "button";
@@ -108,9 +107,8 @@ export function renderStoragePage(container: HTMLElement): () => void {
 
   const makeSection = (title: string): HTMLElement => {
     const box = document.createElement("div");
-    box.style.cssText = "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:12px 14px;margin:12px 0;";
-    const h = document.createElement("div");
-    h.style.cssText = "font-weight:600;margin-bottom:6px;";
+    box.className = "surface storage-section";
+    const h = document.createElement("h2");
     h.textContent = title;
     box.appendChild(h);
     sections.appendChild(box);

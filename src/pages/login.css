@@ -24,7 +24,7 @@
   border: 1px solid var(--hairline);
   border-radius: 24px;
   padding: clamp(18px, 5vw, 32px);
-  background: linear-gradient(155deg, var(--accent-soft), transparent 115px), var(--card);
+  background: var(--surface-tint), var(--card);
   box-shadow: 0 14px 44px rgb(0 0 0 / .10);
 }
 .auth-panel h1 {
@@ -58,7 +58,7 @@
   width: 100%;
   padding: 11px 12px;
   min-height: 44px;
-  border: 1px solid color-mix(in srgb, var(--muted) 34%, transparent);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
   background: var(--bg);
   color: var(--fg);
@@ -80,7 +80,7 @@
   cursor: pointer;
 }
 .auth-primary {
-  border-radius: 11px;
+  border-radius: var(--control-radius);
   padding: 10px 14px;
   background: var(--fg);
   color: var(--bg);

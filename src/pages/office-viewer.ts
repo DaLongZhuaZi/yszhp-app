@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Office viewer page: the M4 four-level chain (plan §5, Flutter
 // office_viewer_page.dart), in the same order as Flutter:
 //
@@ -132,14 +133,9 @@ export function renderOfficeViewerPage(
   const page = document.createElement("div");
   page.className = "search-page";
 
-  const head = document.createElement("h2");
-  head.textContent = baseName(remotePath);
-  page.appendChild(head);
-
-  const sub = document.createElement("p");
-  sub.className = "muted";
-  sub.textContent = remotePath;
-  page.appendChild(sub);
+  const heading = pageHeader(baseName(remotePath), remotePath);
+  page.append(heading);
+  const sub = heading.querySelector("p")!;
 
   const status = document.createElement("p");
   status.className = "muted";
@@ -171,9 +167,8 @@ export function renderOfficeViewerPage(
 
   const makeSection = (title: string): HTMLElement => {
     const box = document.createElement("div");
-    box.style.cssText = "border:1px solid var(--hairline);background:var(--card);border-radius:8px;padding:12px 14px;margin:12px 0;";
-    const h = document.createElement("div");
-    h.style.cssText = "font-weight:600;margin-bottom:6px;";
+    box.className = "surface storage-section";
+    const h = document.createElement("h2");
     h.textContent = title;
     box.appendChild(h);
     sections.appendChild(box);

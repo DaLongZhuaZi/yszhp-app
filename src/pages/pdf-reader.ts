@@ -81,14 +81,13 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   // ---- header ----
   const header = document.createElement("div");
-  header.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:8px;";
+  header.className = "reader-heading surface";
   const backBtn = document.createElement("button");
   backBtn.type = "button";
   backBtn.className = "link-btn";
   backBtn.textContent = "‹ 返回";
   backBtn.addEventListener("click", () => navigate("#/library"));
-  const title = document.createElement("span");
-  title.style.cssText = "font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;";
+  const title = document.createElement("h1");
   title.textContent = baseName(remotePath);
   title.title = remotePath;
   header.append(backBtn, title);
@@ -96,7 +95,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   // ---- toolbar ----
   const toolbar = document.createElement("div");
-  toolbar.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;";
+  toolbar.className = "reader-toolbar surface";
   const mkBtn = (label: string): HTMLButtonElement => {
     const b = document.createElement("button");
     b.type = "button";
@@ -139,6 +138,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   const searchRow = document.createElement("div");
   searchRow.style.cssText = "display:flex;gap:6px;";
   const searchInput = document.createElement("input");
+  searchInput.setAttribute("aria-label", "页内搜索");
   searchInput.type = "search";
   searchInput.placeholder = "在全文中搜索…";
   searchInput.style.cssText = "flex:1;padding:6px 8px;";
@@ -157,10 +157,10 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   // ---- main area: outline aside + viewer ----
   const main = document.createElement("div");
-  main.style.cssText = "display:flex;gap:8px;align-items:flex-start;";
+  main.className = "reader-body";
   const outlineAside = document.createElement("div");
-  outlineAside.style.cssText =
-    "display:none;width:220px;flex:none;max-height:70vh;overflow-y:auto;border:1px solid var(--hover);border-radius:8px;padding:8px;";
+  outlineAside.className = "reader-outline surface";
+  outlineAside.style.display = "none";
   const outlineTitle = document.createElement("div");
   outlineTitle.className = "muted";
   outlineTitle.style.cssText = "font-size:13px;margin-bottom:6px;";
@@ -168,7 +168,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   const outlineList = document.createElement("div");
   outlineAside.append(outlineTitle, outlineList);
   const viewer = document.createElement("div");
-  viewer.style.cssText = "flex:1;min-width:0;overflow:auto;max-height:70vh;position:relative;";
+  viewer.className = "reader-viewport";
   const holder = document.createElement("div");
   holder.style.cssText = "position:relative;margin:0 auto;";
   const canvas = document.createElement("canvas");

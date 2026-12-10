@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Downloads page: task list with inline progress bars + pause / resume /
 // cancel per task (plan §5 downloads_page: a task-row list, each row with
 // file name + progress bar + status + actions; mobile keeps the bar and
@@ -39,6 +40,7 @@ export function renderDownloadsPage(container: HTMLElement): () => void {
 
   const wrap = document.createElement("div");
   wrap.className = "search-page";
+  wrap.append(pageHeader("下载任务"));
   const list = document.createElement("div");
   list.className = "file-list";
   wrap.appendChild(list);

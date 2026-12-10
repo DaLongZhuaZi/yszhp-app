@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Catalog page: sidebar tree (root subjects) + file list.
 // Reads only the local index via Catalog.listDirectory (M2: the source
 // station is shut down, there is no remote listing any more). A
@@ -187,7 +188,7 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   list.className = "file-list";
   main.appendChild(list);
   layout.appendChild(main);
-  container.appendChild(layout);
+  container.append(pageHeader("资料目录"), layout);
 
   // Favorite set for this page instance: one listFavorites call, not
   // one isFavorite per row. Stars paint once it resolves; a failed load

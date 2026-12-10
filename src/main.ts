@@ -55,7 +55,10 @@ function setActiveTab(route: Route): void {
                 ? "settings"
                 : "";
   for (const tab of tabButtons) {
-    tab.classList.toggle("active", tab.dataset.route === active);
+    const selected = tab.dataset.route === active;
+    tab.classList.toggle("active", selected);
+    if (selected) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
   }
 }
 

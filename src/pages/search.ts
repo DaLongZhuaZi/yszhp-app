@@ -1,3 +1,4 @@
+import { pageHeader } from "../components/page-header";
 // Search page: debounced search box -> Search.searchLocal (local
 // SQLite/FTS index only, M2). Remote search is dead with the source
 // station: there is no fallback any more, and zero local hits just
@@ -71,6 +72,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
 
   const page = document.createElement("div");
   page.className = "search-page";
+  page.append(pageHeader("搜索资料"));
 
   const results = document.createElement("div");
   results.className = "file-list";
