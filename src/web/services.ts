@@ -1,3 +1,4 @@
+import { libOrigin } from "./origin";
 import type {
   AuthState,
   CachedFile,
@@ -26,7 +27,7 @@ import { downloadRange, strongDownloadETag, writeDownloadStream } from "./downlo
 import { LocalSearch, type SearchQuery } from "./local-search";
 import { MirrorRequestError, terminalMirrorError } from "./mirror-policy";
 
-const DOWNLOAD_GATEWAY = "https://api.superterra.online:7443";
+const DOWNLOAD_GATEWAY = libOrigin() ?? "https://api.superterra.online:7443";
 const DIRECT_MIRRORS = [
   "https://dl.superterra.online:7443",
   "https://h1.superterra.online:7443",

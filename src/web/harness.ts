@@ -1,3 +1,4 @@
+import { libOrigin } from "./origin";
 import type {
   AuthState,
   CapabilityResponse,
@@ -116,8 +117,9 @@ export class WebHarness {
         if (typeof globalThis.fetch !== "function") throw new Error("fetch is unavailable");
         return globalThis.fetch(input, init);
       });
-    this.indexUrls = opts.indexUrls ?? [...INDEX_DEFAULT_URLS];
-    this.gatewayIndexUrl = opts.gatewayIndexUrl ?? INDEX_GATEWAY_URL;
+    const origin = libOrigin();
+    this.gatewayIndexUrl = opts.gatewayIndexUrl ?? (origin ? origin + "/index.json" : INDEX_GATEWAY_URL);
+    this.indexUrls = opts.indexUrls ?? [...new Set([this.gatewayIndexUrl, ...INDEX_DEFAULT_URLS])];
     this.now = opts.now ?? (() => Date.now());
     this.sleepFn = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     if (opts.onProgress) this.listeners.add(opts.onProgress);
@@ -652,11 +654,19 @@ export class WebHarness {
     const cap = await this.api.requestPreviewToken(fileId);
     return {
       fileId,
-      url: cap.url,
+      url: this.previewURL(cap.url),
       token: cap.token,
       expiresAt: cap.expires_at,
       publicPath: node?.companionPublicPath,
     };
+  }
+
+  private previewURL(value: string): string {
+    const origin = libOrigin();
+    if (!origin) return value;
+    const url = new URL(value, origin);
+    if (url.origin !== new URL(INDEX_GATEWAY_URL).origin || !url.pathname.startsWith("/dl/")) return value;
+    return origin + url.pathname + url.search;
   }
 
   async toggleFavorite(fileId: number): Promise<ToggleFavoriteResult> {
