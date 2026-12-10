@@ -21,15 +21,28 @@ window.addEventListener("message", (event) => {
   const script = document.createElement("script");
   script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
   script.onload = () => {
-    window.turnstile.ready(() => {
+    try {
       widget = window.turnstile.render("#challenge", {
         sitekey, action, size: "flexible",
         callback: (token) => notify("yszhp-turnstile-token", token),
         "expired-callback": () => notify("yszhp-turnstile-expired"),
-        "error-callback": () => { notify("yszhp-turnstile-error"); return true; },
+        "error-callback": (code) => {
+          document.getElementById("challenge-status").textContent = `验证加载失败（${code}）`;
+          notify("yszhp-turnstile-error");
+          return true;
+        },
       });
-    });
+    } catch {
+      fail();
+    }
   };
-  script.onerror = () => notify("yszhp-turnstile-error");
+  function fail() {
+    document.getElementById("challenge-status").textContent = "无法加载验证组件，请重试。";
+    notify("yszhp-turnstile-error");
+  }
+  const timeout = setTimeout(fail, 12000);
+  const render = script.onload;
+  script.onload = () => { clearTimeout(timeout); render(); };
+  script.onerror = () => { clearTimeout(timeout); fail(); };
   document.head.appendChild(script);
 });
