@@ -5,7 +5,7 @@
 // so pdf.js keeps its default progressive loading — no
 // disableAutoFetch / disableStream overrides. CMaps and standard
 // fonts are bundled in dist/ (scripts/copy-pdfjs-assets.mjs), never
-// a CDN. Worker is bundled by vite via the `?url` import below.
+// a CDN. The worker is built as a JavaScript asset for browser MIME checks.
 //
 // Pattern follows src/pages/library.ts: render function returns a
 // cleanup, `alive` guards async work, errors go through showToast.
@@ -14,7 +14,7 @@
 // library.ts openDownloaded / downloads.ts row click navigate here
 // instead of openFile. See the M4 worker report for exact lines.
 import * as pdfjsLib from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
+import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?worker&url";
 import { navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -545,6 +545,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   };
 
   const showNotDownloaded = (prepared: PreparedFile, note?: string): void => {
+    setStatus("");
     showState(
       "not-downloaded",
       note ?? "该文件尚未下载",
@@ -574,6 +575,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       prepared = await preparePdf(remotePath);
     } catch (err) {
       if (!alive) return;
+      setStatus("");
       showState("error", `无法读取离线库记录：${err instanceof Error ? err.message : "未知错误"}`);
       return;
     }
@@ -612,6 +614,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       } else {
         message = `打开失败：${err instanceof Error ? err.message : "未知错误"}`;
       }
+      setStatus("");
       showState("error", message);
       const retry = document.createElement("button");
       retry.type = "button";

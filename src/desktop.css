@@ -1,4 +1,4 @@
-/* 云上杂货铺 mygo 版 · M6a 桌面布局
+/* 云上资料库 mygo 版 · M6a 桌面布局
  * 裁决（M6 立项时定，计划 §6 / §7 M6a 行）：复用同一套前端，响应式
  * 断点 840px 切换布局；不改任何业务逻辑，本文件只做布局。
  * 宽屏（>=840px）：232px 侧栏 + 内容区，无底部条（计划 L252）；
@@ -41,7 +41,7 @@
 
   /* 侧栏标题（纯 CSS，不动 index.html 的 DOM 结构）。 */
   #tabs::before {
-    content: "云上杂货铺";
+    content: "云上资料库";
     display: block;
     padding: 8px 12px 12px;
     font-size: 15px;

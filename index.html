@@ -3,13 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>云上杂货铺</title>
+    <title>云上资料库</title>
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/desktop.css" />
   </head>
   <body>
     <div id="app">
-      <main id="page"></main>
       <nav id="tabs" aria-label="主导航">
         <button type="button" data-route="catalog" class="active">目录</button>
         <button type="button" data-route="search">搜索</button>
@@ -18,6 +17,7 @@
         <button type="button" data-route="library">离线库</button>
         <button type="button" data-route="settings">设置</button>
       </nav>
+      <main id="page"></main>
     </div>
     <script type="module" src="./src/main.ts"></script>
   </body>

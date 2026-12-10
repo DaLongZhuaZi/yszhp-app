@@ -45,7 +45,10 @@ jobs:
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
         run: ./node_modules/.bin/mygo build -platform windows/amd64
-      - name: Verify exe (PE magic)
+    - name: Normalize executable artifact name
+      shell: pwsh
+      run: Rename-Item -LiteralPath "build/windows-amd64/云上资料库.exe" -NewName "yszhp.exe"
+    - name: Verify exe (PE magic)
         # The exe must exist, be non-trivial in size, and start with the
         # PE magic "MZ" (0x4D 0x5A). This checks the artifact is a real
         # Windows executable, not a failed/empty build output; it does

@@ -242,7 +242,7 @@ export function renderStoragePage(container: HTMLElement): () => void {
       },
     );
     void clearBtn;
-    line(l2, "上限档位在设置页调整（l2_cache_limit_mb，M5 设置页）；本页只显示当前生效的上限。");
+    line(l2, "可在设置中调整预览缓存上限。");
 
     // ---- Download queue ----
     const q = makeSection("下载队列");

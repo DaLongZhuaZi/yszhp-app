@@ -32,7 +32,8 @@ func main() {
 	// Pin the app name before anything resolves a user-data path:
 	// App.Name() otherwise defaults to the executable name, which under
 	// `go run` / `mygo generate` is a temp binary (the DB would land in a
-	// different directory every run). "yszhp" matches mygo.config.ts.
+	// different directory every run). Keep the existing data directory when
+	// package display names change.
 	mygo.App.SetName("yszhp")
 
 	if config.AppKey == "" {
@@ -195,7 +196,7 @@ func main() {
 			}()
 		}
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:           "云上杂货铺",
+			Title:           "云上资料库",
 			Width:           960,
 			Height:          640,
 			MinWidth:        480,

@@ -1,7 +1,9 @@
 import { defineConfig } from "mygo-cli";
 
 export default defineConfig({
-  name: "yszhp",
+  name: "云上资料库",
+  slug: "yszhp",
+  windows: { installDirName: "yszhp" },
   // 正式包名（2026-11-28 02:07 用户定，旧名已作废，见 docs/m1-checklist.md）。
   identifier: "com.dalongzhuazi.yszhp",
   // 版本从 0.0.1 起，严格 semver；versionCode 从 1 起，随版本递增。

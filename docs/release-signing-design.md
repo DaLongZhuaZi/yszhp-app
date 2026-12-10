@@ -67,7 +67,7 @@ keytool -genkeypair \
   -keypass "<MYGO_ANDROID_KEY_PASSWORD>" \
   -alias yszhp-upload \
   -keyalg RSA -keysize 2048 -validity 9125 \
-  -dname "CN=云上杂货铺, OU=yszhp, O=yszhp"
+  -dname "CN=云上资料库, OU=yszhp, O=yszhp"
 ```
 
 - 别名：`yszhp-upload`（与一次性验真的 `yszhp-throwaway` 严格区分）。
