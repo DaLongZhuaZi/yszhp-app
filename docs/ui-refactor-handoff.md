@@ -42,3 +42,10 @@
 - 产品 Logo 使用用户提供的云朵和书本原图作为素材，制作透明背景版，再输出约 11 KB 的 192 px WebP 和 48 px favicon。用于桌面主导航、手机顶部、账号页及管理员 Web。
 - 客户端整合 `mygo-app`、`codex/web-directory-index`、`dev/fix-startup-index-and-ci` 和项目计划文档。保留认证、PDF Worker 修复、40 条目录分页、启动空索引轮询、下载断点续传和 Windows 完整产物校验。历史 Flutter 与 mygo smoke 原型留在各自分支。
 - 公开站 Logo 在桌面和手机视口、浅色和深色四种组合已复测。Web 单测 10 项、Go 全量测试、Web 构建和 Windows 代码交叉编译通过。原生安装运行和真实邮件流程按前述验收范围跟进。
+
+## Web PDF 兼容和原文档下载
+
+- PDF 预览和 Worker 改用 PDF.js 的 legacy 构建，匹配同版本的字体、CMap、ICC 和 WASM。受限浏览器的 Blob 读取故障可在有限文件大小内用字节读取重试，画布限制后备像素尺寸。
+- 文字层按 PDF.js 缩放定位，所有字形透明。保留选字、复制和搜索高亮，阅读器本身只由 Canvas 绘制字形。
+- 目录、搜索、下载记录、离线库、Office 与 PDF 阅读器提供下载原文件。Office 的伴生 PDF 预览记录原始 Office 路径，下载按钮仍保存 Office 文件。保存后可从设备的下载列表选择任何支持格式的应用。Web 按钮只负责交付文件给浏览器，系统应用选择由用户控制。
+- 已在 lib 生产站用 Chromium 与 Firefox 验证真实 PDF 画面及无重影，PDF、DOCX 的下载件与镜像原件 SHA-256 一致。本次 Web 验收未覆盖设备上的 Safari。lib 和 sz1 共用发布产物，可用 sz1 上的 `/opt/yszhp-server/pdf-web-rollback.1KjGwi` 回退入口文件及 Service Worker。
