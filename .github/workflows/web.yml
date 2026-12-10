@@ -2,7 +2,7 @@ name: Web app check & build
 
 on:
   push:
-    branches: [mygo-app, feat/client-alignment]
+    branches: [mygo-app, feat/client-alignment, codex/web-directory-index]
   workflow_dispatch:
 
 jobs:
@@ -21,6 +21,8 @@ jobs:
         run: bun run typecheck
       - name: Web TS Harness tests
         run: bun run test:web
+      - name: Service Worker 缓存契约
+        run: node --test scripts/test-service-worker.mjs
       - name: Build standalone Web dist-web
         env:
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}

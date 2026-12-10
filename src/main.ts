@@ -6,12 +6,8 @@ import { navigate, onRouteChange, type Route } from "./router";
 import { renderCatalogPage } from "./pages/catalog";
 import { renderSearchPage } from "./pages/search";
 import { renderDownloadsPage } from "./pages/downloads";
-import { renderUploadsPage } from "./pages/uploads";
 import { renderLibraryPage } from "./pages/library";
-import { renderPdfReaderPage } from "./pages/pdf-reader";
-import { renderOfficeViewerPage } from "./pages/office-viewer";
-import { applySavedSettings, renderSettingsPage } from "./pages/settings";
-import { renderStoragePage } from "./pages/storage";
+import { applySavedSettings } from "./services/preferences";
 import { ensureLoggedIn } from "./components/login-dialog";
 import { isWebRuntime } from "./platform/bridge";
 
@@ -62,7 +58,31 @@ function setActiveTab(route: Route): void {
   }
 }
 
+let navigation = 0;
+
+type MountPage = () => () => void;
+
+async function loadPage(id: number, route: Route, load: () => Promise<MountPage>): Promise<void> {
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = "正在加载…";
+  page.replaceChildren(status);
+  try {
+    const mount = await load();
+    if (id === navigation) cleanup = mount();
+  } catch {
+    if (id !== navigation) return;
+    status.textContent = "页面加载失败。";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "重试";
+    retry.addEventListener("click", () => render(route));
+    page.replaceChildren(status, retry);
+  }
+}
+
 function render(route: Route): void {
+  const id = ++navigation;
   cleanup?.();
   cleanup = null;
   setActiveTab(route);
@@ -73,31 +93,19 @@ function render(route: Route): void {
   } else if (route.name === "downloads") {
     cleanup = renderDownloadsPage(page);
   } else if (route.name === "uploads") {
-    cleanup = renderUploadsPage(page);
+    void loadPage(id, route, () => import("./pages/uploads").then(({ renderUploadsPage }) => () => renderUploadsPage(page)));
   } else if (route.name === "library") {
     cleanup = renderLibraryPage(page);
   } else if (route.name === "login") {
-    let active = true;
-    let unload: (() => void) | undefined;
-    const loading = document.createElement("p");
-    loading.className = "muted";
-    loading.setAttribute("role", "status");
-    loading.textContent = "正在加载账号页面…";
-    page.replaceChildren(loading);
-    cleanup = () => { active = false; unload?.(); };
-    void import("./pages/login").then(({ renderLoginPage }) => {
-      if (active) unload = renderLoginPage(page);
-    }).catch(() => {
-      if (active) loading.textContent = "账号页面加载失败，请刷新重试。";
-    });
+    void loadPage(id, route, () => import("./pages/login").then(({ renderLoginPage }) => () => renderLoginPage(page)));
   } else if (route.name === "settings") {
-    cleanup = renderSettingsPage(page);
+    void loadPage(id, route, () => import("./pages/settings").then(({ renderSettingsPage }) => () => renderSettingsPage(page)));
   } else if (route.name === "storage") {
-    cleanup = renderStoragePage(page);
+    void loadPage(id, route, () => import("./pages/storage").then(({ renderStoragePage }) => () => renderStoragePage(page)));
   } else if (route.name === "pdf") {
-    cleanup = renderPdfReaderPage(page, route.remote);
+    void loadPage(id, route, () => import("./pages/pdf-reader").then(({ renderPdfReaderPage }) => () => renderPdfReaderPage(page, route.remote)));
   } else if (route.name === "office") {
-    cleanup = renderOfficeViewerPage(page, route.remote);
+    void loadPage(id, route, () => import("./pages/office-viewer").then(({ renderOfficeViewerPage }) => () => renderOfficeViewerPage(page, route.remote)));
   }
 }
 

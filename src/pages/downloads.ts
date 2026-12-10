@@ -23,7 +23,7 @@ import {
   type DownloadTask,
 } from "../services/download";
 import { navigate, officeUrl, pdfUrl } from "../router";
-import { isOfficeDocument } from "./office-viewer";
+import { isOfficeDocument } from "../services/office-type";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
 

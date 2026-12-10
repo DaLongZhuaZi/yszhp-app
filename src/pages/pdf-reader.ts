@@ -15,7 +15,7 @@
 // instead of openFile. See the M4 worker report for exact lines.
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?worker&url";
-import { navigate } from "../router";
+import { getBackTarget, navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
 import {
@@ -86,7 +86,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   backBtn.type = "button";
   backBtn.className = "link-btn";
   backBtn.textContent = "‹ 返回";
-  backBtn.addEventListener("click", () => navigate("#/library"));
+  backBtn.addEventListener("click", () => navigate(getBackTarget("#/library")));
   const title = document.createElement("h1");
   title.textContent = baseName(remotePath);
   title.title = remotePath;
@@ -146,7 +146,12 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   searchBtn.type = "button";
   searchBtn.className = "btn";
   searchBtn.textContent = "搜索";
-  searchRow.append(searchInput, searchBtn);
+  const cancelSearchBtn = document.createElement("button");
+  cancelSearchBtn.type = "button";
+  cancelSearchBtn.className = "option-btn";
+  cancelSearchBtn.textContent = "取消";
+  cancelSearchBtn.style.display = "none";
+  searchRow.append(searchInput, searchBtn, cancelSearchBtn);
   const searchStatus = document.createElement("div");
   searchStatus.className = "muted";
   searchStatus.style.cssText = "font-size:13px;margin-top:4px;";
@@ -238,6 +243,18 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   };
 
   // ---- rendering ----
+  const renderedState: { page: PDFPage | null } = { page: null };
+  const cleanupRenderedPage = (keep?: PDFPage): void => {
+    const prev = renderedState.page as PDFPage | null;
+    if (prev && prev !== keep) {
+      try {
+        prev.cleanup();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      renderedState.page = null;
+    }
+  };
   let renderTask: pdfjsLib.RenderTask | null = null;
   let textLayer: pdfjsLib.TextLayer | null = null;
   let resizeObserver: ResizeObserver | null = null;
@@ -264,8 +281,11 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     if (!alive || mySeq !== seq) return;
     renderTask?.cancel();
     textLayer?.cancel();
+    cleanupRenderedPage();
     renderTask = null;
     textLayer = null;
+    cleanupRenderedPage(page);
+    renderedState.page = page;
     const base = page.getViewport({ scale: 1 });
     const wrapW = Math.max(200, viewer.clientWidth - 4);
     const wrapH = Math.max(200, viewer.clientHeight - 4);
@@ -428,18 +448,35 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   // ---- text search (page-by-page getTextContent scan) ----
   let searchSeq = 0;
+  let searching = false;
+  const setSearchingUI = (on: boolean): void => {
+    searching = on;
+    searchBtn.disabled = on;
+    cancelSearchBtn.style.display = on ? "" : "none";
+  };
+  cancelSearchBtn.addEventListener("click", () => {
+    if (!searching) return;
+    searchSeq++;
+    setSearchingUI(false);
+    searchStatus.textContent = "已取消搜索（保留已命中结果）";
+  });
   const runSearch = async (query: string): Promise<void> => {
     if (!doc) return;
     const mySearch = ++searchSeq;
     const q = query.toLowerCase();
     const hits: SearchHit[] = [];
     searchResults.innerHTML = "";
+    setSearchingUI(true);
     searchStatus.textContent = "正在搜索…";
     for (let p = 1; p <= totalPages; p++) {
-      if (!alive || mySearch !== searchSeq) return;
+      if (!alive || mySearch !== searchSeq) {
+        if (alive && mySearch === searchSeq) setSearchingUI(false);
+        return;
+      }
       try {
         const page = await doc.getPage(p);
         const tc = await page.getTextContent();
+        page.cleanup();
         const text = tc.items.map((it) => (it as { str?: string }).str ?? "").join("");
         const idx = text.toLowerCase().indexOf(q);
         if (idx >= 0) {
@@ -458,6 +495,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       }
     }
     if (!alive || mySearch !== searchSeq) return;
+    setSearchingUI(false);
     activeQuery = query;
     if (hits.length === 0) {
       searchStatus.textContent = `没有找到「${query}」`;
@@ -674,6 +712,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     downloadUnsub?.();
     renderTask?.cancel();
     textLayer?.cancel();
+    cleanupRenderedPage();
     // v6: the worker is torn down via the loading task, not the doc
     // proxy (PDFDocumentProxy has no destroy() in this version).
     if (loadingTask) {

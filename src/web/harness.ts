@@ -16,6 +16,7 @@ import type {
 } from "../mygo";
 import { WebAPIClient, WebAPIError, type FetchLike } from "./apiclient";
 import { WebDB, type KVRecord } from "./db";
+import { MirrorRequestError, terminalMirrorError } from "./mirror-policy";
 
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 export const MAX_REFRESH_AGE_MS = 90 * 24 * 3600 * 1000;
@@ -355,15 +356,19 @@ export class WebHarness {
 
   // ---- File list / Index ----
 
-  async fetchIndexDocument(): Promise<IndexDocumentRaw> {
+  private async fetchIndexDocument(validator?: { url: string; etag: string }): Promise<
+    { doc: IndexDocumentRaw; url: string; etag: string } | null
+  > {
     let lastErr: Error | null = null;
     for (const url of this.indexUrls) {
       try {
-        const resp = await this.fetchImpl(url, { headers: { Accept: "application/json" } });
+        const headers: Record<string, string> = { Accept: "application/json" };
+        if (validator?.url === url && validator.etag) headers["If-None-Match"] = validator.etag;
+        const resp = await this.fetchImpl(url, { headers });
+        if (resp.status === 304 && headers["If-None-Match"]) return null;
         if (!resp.ok) {
-          if (resp.status === 404 && this.gatewayIndexUrl && url === this.gatewayIndexUrl) {
-            throw new Error(`index: gateway ${url} returned 404 (terminal)`);
-          }
+          const terminal = terminalMirrorError(resp, url === this.gatewayIndexUrl);
+          if (terminal) throw terminal;
           lastErr = new Error(`index: GET ${url} HTTP ${resp.status}`);
           continue;
         }
@@ -378,9 +383,9 @@ export class WebHarness {
           lastErr = new Error(`index: invalid document from ${url}`);
           continue;
         }
-        return doc;
+        return { doc, url, etag: resp.headers.get("ETag") ?? "" };
       } catch (err) {
-        if (err instanceof Error && err.message.includes("(terminal)")) {
+        if (err instanceof MirrorRequestError) {
           throw err;
         }
         lastErr = err instanceof Error ? err : new Error(String(err));
@@ -389,22 +394,47 @@ export class WebHarness {
     throw lastErr ?? new Error("index: all endpoints failed");
   }
 
+  private pendingIndexRefresh: Promise<void> | null = null;
+
+  /** 刷新目录只需更新本地索引，无需在 304 时把全表读回内存。 */
+  refreshIndex(): Promise<void> {
+    if (this.pendingIndexRefresh) return this.pendingIndexRefresh;
+    const update = async () => {
+      const { version, generatedAt, url: source, etag, populated } = await this.db.readIndexState();
+      const validator = populated && source && etag ? { url: source, etag } : undefined;
+      const result = await this.fetchIndexDocument(validator);
+      const stamp = { key: "index_checked_at", value: String(this.now()) };
+      if (!result) {
+        await this.db.put("sync_meta", stamp);
+        return;
+      }
+      const { doc, url, etag: nextETag } = result;
+      if (populated && Number(version) > doc.version) {
+        throw new Error("备用节点的索引版本较旧，已保留本地索引");
+      }
+      if (populated && generatedAt === doc.generated_at && version === String(doc.version)) {
+        // 仅当版本和时间戳对应同一份本地快照时才跳过重建。
+        await this.db.put("sync_meta", stamp);
+        return;
+      }
+      const nodes = linkLocalCompanionPdfs(doc.entries.map(entryToFsNode));
+      await this.db.replaceNodes(nodes, [
+        { key: "index_generated_at", value: doc.generated_at },
+        { key: "index_version", value: String(doc.version) },
+        { key: "index_source", value: url },
+        { key: "index_etag", value: nextETag },
+        stamp,
+      ]);
+    };
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    this.pendingIndexRefresh = (locks ? locks.request("yszhp-index-refresh", update) : update())
+      .finally(() => { this.pendingIndexRefresh = null; });
+    return this.pendingIndexRefresh;
+  }
+
   async syncIndex(force = false): Promise<FsNode[]> {
-    const existing = await this.db.getAll<FsNode>("fs_nodes");
-    if (!force && existing.length > 0) {
-      return existing;
-    }
-    const doc = await this.fetchIndexDocument();
-    const prevGen = (await this.db.get<KVRecord>("sync_meta", "index_generated_at"))?.value ?? "";
-    const prevVer = (await this.db.get<KVRecord>("sync_meta", "index_version"))?.value ?? "";
-    if (existing.length > 0 && prevGen === doc.generated_at && prevVer === String(doc.version)) {
-      return existing;
-    }
-    const nodes = linkLocalCompanionPdfs(doc.entries.map(entryToFsNode));
-    await this.db.replaceNodes(nodes);
-    await this.db.put("sync_meta", { key: "index_generated_at", value: doc.generated_at, updatedAt: this.now() });
-    await this.db.put("sync_meta", { key: "index_version", value: String(doc.version), updatedAt: this.now() });
-    return nodes;
+    if (force || !(await this.db.hasNodes())) await this.refreshIndex();
+    return this.db.getAll<FsNode>("fs_nodes");
   }
 
   async getFileList(forceRefresh: boolean): Promise<FsNode[]> {
