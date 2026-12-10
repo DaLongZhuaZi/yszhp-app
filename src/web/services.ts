@@ -318,7 +318,21 @@ export class WebServices {
 
       let allNotFound = true;
       let lastErr: Error | null = null;
-      const chain = this.nodeChain();
+      // Generated companions are private capability URLs. Keep the token
+      // in this attempt only and never send it to fallback mirrors.
+      const previewId = task.tier === "preview"
+        ? /^dl\/community\/_preview\/(\d+)\/\d+\.pdf$/.exec(task.remotePath)?.[1]
+        : undefined;
+      let previewURL: string | undefined;
+      if (previewId) {
+        const capability = await this.harness.previewFile(Number(previewId));
+        const url = new URL(capability.url);
+        if (url.origin !== DOWNLOAD_GATEWAY || url.pathname !== "/" + task.remotePath || !url.searchParams.has("token")) {
+          throw new Error("预览凭证对应的文件已变更，请重新打开文档。");
+        }
+        previewURL = url.href;
+      }
+      const chain = previewURL ? [DOWNLOAD_GATEWAY] : this.nodeChain();
 
       for (const base of chain) {
         if (ctrl.signal.aborted) break;
@@ -326,16 +340,16 @@ export class WebServices {
         try {
           const part = task.partPath.replace(/^opfs:\/\//, "");
           const stored = await this.opfs.exists(part);
-          let offset = stored.size === task.downloadedBytes && strongDownloadETag(task.etag)
+          let offset = !previewURL && stored.size === task.downloadedBytes && strongDownloadETag(task.etag)
             ? stored.size : 0;
           const request = (position: number) => {
             const headers: Record<string, string> = {};
-            if (envAppKey) headers["X-App-Key"] = envAppKey;
+            if (envAppKey && !previewURL) headers["X-App-Key"] = envAppKey;
             if (position > 0) {
               headers["Range"] = `bytes=${position}-`;
               headers["If-Range"] = task.etag;
             }
-            return fetch(`${base}/dl/${encodedRel}`, { headers, signal: ctrl.signal });
+            return fetch(previewURL ?? `${base}/dl/${encodedRel}`, { headers, signal: ctrl.signal });
           };
           let resp = await request(offset);
           let total = downloadRange(resp, offset, task.etag);
@@ -713,7 +727,13 @@ export class WebServices {
     return {
       resolve: async (remotePath: string): Promise<Resolution> => {
         const norm = this.normalizePath(remotePath);
-        const node = await this.db.get<FsNode>("fs_nodes", norm);
+        let node = await this.db.get<FsNode>("fs_nodes", norm);
+        if (!node?.companionHas) {
+          // A missing companion in IndexedDB may predate the worker's
+          // latest published index. Conditional refresh is deduplicated.
+          await this.harness.refreshIndex();
+          node = await this.db.get<FsNode>("fs_nodes", norm);
+        }
         if (!node) throw new Error(`store: node not found: ${norm}`);
         const cached = await this.db.get<CachedFile>("cached_files", norm);
         let companionLocalPath = "";

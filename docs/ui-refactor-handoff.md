@@ -49,3 +49,9 @@
 - 文字层按 PDF.js 缩放定位，所有字形透明。保留选字、复制和搜索高亮，阅读器本身只由 Canvas 绘制字形。
 - 目录、搜索、下载记录、离线库、Office 与 PDF 阅读器提供下载原文件。Office 的伴生 PDF 预览记录原始 Office 路径，下载按钮仍保存 Office 文件。保存后可从设备的下载列表选择任何支持格式的应用。Web 按钮只负责交付文件给浏览器，系统应用选择由用户控制。
 - 已在 lib 生产站用 Chromium 与 Firefox 验证真实 PDF 画面及无重影，PDF、DOCX 的下载件与镜像原件 SHA-256 一致。本次 Web 验收未覆盖设备上的 Safari。lib 和 sz1 共用发布产物，可用 sz1 上的 `/opt/yszhp-server/pdf-web-rollback.1KjGwi` 回退入口文件及 Service Worker。
+
+## 伴生 PDF 状态和内置预览
+
+已生成的伴生 PDF 可能尚未写入当前 Web 会话的 IndexedDB。Office 页遇到缺失状态时先条件刷新索引，再核对该文件。生成型伴生走现有短时凭证接口和同源下载，仅缓存 PDF 内容，凭证不入任务记录。内置阅读器继续提供下载原始 Office 文件。
+
+用生产索引中的文件 #352 将浏览器本地索引回退为旧版，验证 Office 页面可自行更新、凭证下载返回 HTTP 200、PDF 实际渲染并保留正确的原件下载入口。

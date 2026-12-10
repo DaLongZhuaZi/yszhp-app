@@ -325,7 +325,7 @@ export function renderOfficeViewerPage(
         let companionLocal = "";
         let localKnown = "";
         try {
-          const r = await withTimeout(Office.resolve(remotePath), 5000);
+          const r = await withTimeout(Office.resolve(remotePath), isWebRuntime() ? 25000 : 5000);
           if (!alive) return;
           companion = r.node.companionPdfPath ?? null;
           if (r.node.companionHas !== undefined) companionHas = Boolean(r.node.companionHas);
@@ -390,7 +390,8 @@ export function renderOfficeViewerPage(
     const l1 = makeSection("① 伴生 PDF 预览");
     if (companion) {
       const compName = baseName(companion);
-      mutedLine(l1, `同目录有伴生 PDF：${compName}`);
+      const generated = companion.startsWith("/dl/community/_preview/");
+      mutedLine(l1, generated ? "服务端已生成伴生 PDF。" : `同目录有伴生 PDF：${compName}`);
       const compSize = byName.get(compName)?.size ?? 0;
       actionButton(l1, "用 PDF 预览打开", () => {
         if (busy) return;
@@ -404,11 +405,11 @@ export function renderOfficeViewerPage(
             if (alive) setBusy(false);
           });
       });
-      mutedLine(l1, "在 PDF 阅读器中打开伴生 PDF（不经过 Office 链）。");
+      mutedLine(l1, "在资料库 PDF 阅读器中打开。");
     } else if (companion === null) {
       mutedLine(l1, "同目录没有同名伴生 PDF（无 <文件名>.pdf / <去后缀名>.pdf），此级不可用。");
     } else {
-      mutedLine(l1, "伴生 PDF 信息暂不可用：Office 解析尚未接线，无法确认同目录是否有伴生 PDF。");
+      mutedLine(l1, "暂时无法核对伴生 PDF 状态，请重试。");
     }
 
     // ---- L2: kkFileView online preview (companion PDF capability) ----
@@ -440,7 +441,7 @@ export function renderOfficeViewerPage(
       });
       l2.appendChild(l2Status);
     } else {
-      mutedLine(l2, "暂无在线预览（该文件无服务端伴生 PDF），可下载原文件并用你选的应用查看。");
+      mutedLine(l2, companion === undefined ? "暂时无法核对在线预览状态。" : "暂无在线预览，可下载原文件并用你选的应用查看。");
     }
 
     // ---- L3: download + open locally ----
