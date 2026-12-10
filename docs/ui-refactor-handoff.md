@@ -36,3 +36,9 @@
 - 桌面导航移至左侧，修正内容与导航顺序。PDF Worker 改为哈希 `.js` 产物，线上 MIME 为 `application/javascript`。实际下载并渲染 380,042 字节的公开 PDF，离线库回读通过。清除未下载时过时的准备提示和存储页内部字段文案。
 - Web、原生窗口及打包显示名统一为「云上资料库」。App 共用 Web 页面、主题与 Worker，原生前端构建、Go 全量测试、Windows Go 目标交叉编译通过。按用户指示，原生运行与真机视觉验收延期。
 - Web 生产运行代码为 `1ee9627`，Windows 工作流修订为 `17e6959`。截图和 40 项结果保存在 sz1 隔离目录的 `ui-audit-tools/`。
+
+## Logo 与主线整合
+
+- 产品 Logo 使用用户提供的云朵和书本原图作为素材，制作透明背景版，再输出约 11 KB 的 192 px WebP 和 48 px favicon。用于桌面主导航、手机顶部、账号页及管理员 Web。
+- 客户端整合 `mygo-app`、`codex/web-directory-index`、`dev/fix-startup-index-and-ci` 和项目计划文档。保留认证、PDF Worker 修复、40 条目录分页、启动空索引轮询、下载断点续传和 Windows 完整产物校验。历史 Flutter 与 mygo smoke 原型留在各自分支。
+- 公开站 Logo 在桌面和手机视口、浅色和深色四种组合已复测。Web 单测 10 项、Go 全量测试、Web 构建和 Windows 代码交叉编译通过。原生安装运行和真实邮件流程按前述验收范围跟进。
