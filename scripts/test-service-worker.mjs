@@ -12,8 +12,8 @@ function fixture() {
   const network = async (req) => {
     if (!online) throw new Error("offline");
     const url = new URL(req.url ?? req);
-    if (url.pathname.startsWith("/assets/")) return new Response(url.pathname);
-    return new Response(`<script src="/assets/entry-${version}.js"></script>`, {
+    if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/brand/")) return new Response(url.pathname);
+    return new Response(`<img src="/brand/logo.webp"><script src="/assets/entry-${version}.js"></script>`, {
       headers: { "Content-Type": "text/html" },
     });
   };
@@ -71,6 +71,7 @@ test("离线壳可启动，联网导航换版后保留完整首屏资源", async
   sw.setOnline(false);
   assert.match(await (await sw.request("/")).text(), /entry-1/);
   assert.equal(await (await sw.request("/assets/entry-1.js", "cors")).text(), "/assets/entry-1.js");
+  assert.equal(await (await sw.request("/brand/logo.webp", "cors")).text(), "/brand/logo.webp");
   sw.setOnline(true);
   sw.release(2);
   assert.match(await (await sw.request("/")).text(), /entry-2/);
@@ -82,12 +83,16 @@ test("离线壳可启动，联网导航换版后保留完整首屏资源", async
 test("只清理本应用旧缓存，API、下载、索引和 Range 不拦截", async () => {
   const sw = fixture();
   await sw.caches.open("unrelated");
-  await sw.caches.open("yszhp-web-static-v1");
+  const legacy = ["yszhp-web-static-v1", "yszhp-web-static-v6"];
+  for (const key of legacy) await sw.caches.open(key);
   await sw.lifecycle("install");
   assert.equal(sw.skipWaitingCalls, 1);
   await sw.lifecycle("activate");
-  assert.deepEqual([...sw.stores.keys()].sort(), ["unrelated", "yszhp-web-static-v2"]);
-  for (const path of ["/api/v1/files", "/dl/a.pdf?token=x", "/index.json", "https://other.test/assets/a.js"]) {
+  assert.ok(sw.stores.has("unrelated"));
+  const ownCaches = [...sw.stores.keys()].filter((key) => key.startsWith("yszhp-web-static-"));
+  assert.equal(ownCaches.length, 1);
+  assert.ok(!legacy.includes(ownCaches[0]));
+  for (const path of ["/api/v1/files", "/dl/a.pdf?token=x", "/index.json", "/auth-challenge.html", "/auth-challenge.js", "https://other.test/assets/a.js"]) {
     assert.equal(sw.request(path), undefined);
   }
   assert.equal(sw.request("/assets/a.js", "cors", { Range: "bytes=0-10" }), undefined);
