@@ -210,9 +210,9 @@ export class WebHarness {
 
   // ---- Auth (mirrors internal/harness) ----
 
-  async register(email: string, password: string): Promise<RegisterResponse> {
+  async register(email: string, password: string, token: string): Promise<RegisterResponse> {
     await this.ensureRestored();
-    const res = await this.api.register(email.trim(), password);
+    const res = await this.api.register(email.trim(), password, token);
     return {
       user_id: String(res.user_id),
       email_verification_required: res.email_verification_required,
@@ -229,10 +229,10 @@ export class WebHarness {
     await this.api.verifyResend(email.trim());
   }
 
-  async login(email: string, password: string): Promise<AuthState> {
+  async login(email: string, password: string, token: string): Promise<AuthState> {
     await this.ensureRestored();
     const trimmed = email.trim();
-    const res = await this.api.login(trimmed, password);
+    const res = await this.api.login(trimmed, password, token);
     await this.saveV2Pair(trimmed, res.token, res.expires_in, res.refresh_token, false);
     return this.getSession();
   }

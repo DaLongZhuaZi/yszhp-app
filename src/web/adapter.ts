@@ -15,6 +15,10 @@ function createWebAdapter() {
     System: services.systemBinding(),
     Updater: services.updaterBinding(),
     Harness: {
+      forgotPassword: async (email: string) => { await harness.api.forgotPassword(email.trim()); },
+      resetPassword: async (email: string, code: string, password: string) => {
+        await harness.api.resetPassword(email.trim(), code.trim(), password);
+      },
       addCollectionItem: (collectionId: number, fileId: number) =>
         harness.addCollectionItem(collectionId, fileId),
       changePassword: (oldPassword: string, newPassword: string) =>
@@ -28,11 +32,11 @@ function createWebAdapter() {
       getMyUploads: (page: number, pageSize: number) =>
         harness.getMyUploads(page, pageSize),
       getSession: () => harness.getSession(),
-      login: (email: string, password: string) => harness.login(email, password),
+      login: (email: string, password: string, token: string) => harness.login(email, password, token),
       logout: () => harness.logout(),
       previewFile: (fileId: number) => harness.previewFile(fileId),
       refresh: () => harness.refresh(),
-      register: (email: string, password: string) => harness.register(email, password),
+      register: (email: string, password: string, token: string) => harness.register(email, password, token),
       reportFile: (fileId: number, reason: string) => harness.reportFile(fileId, reason),
       shareFile: (fileId: number, ttlMinutes: number) => harness.shareFile(fileId, ttlMinutes),
       toggleFavorite: (fileId: number) => harness.toggleFavorite(fileId),

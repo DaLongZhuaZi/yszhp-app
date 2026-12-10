@@ -1,6 +1,7 @@
 import { Harness } from "../platform/bridge";
 import { navigate } from "../router";
 import { startNotificationPolling } from "../services/notifications";
+import { mountTurnstile } from "./turnstile";
 import { showToast } from "./toast";
 
 let pending: Promise<void> | null = null;
@@ -71,23 +72,28 @@ export function showLoginDialog(reason?: string): Promise<void> {
     const fullBtn = document.createElement("button");
     fullBtn.type = "button";
     fullBtn.className = "option-btn";
-    fullBtn.textContent = "注册 / 验证";
+    fullBtn.textContent = "注册 / 验证 / 忘记密码";
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "option-btn";
     closeBtn.textContent = "稍后再说";
 
+    const challengeBox = document.createElement("div");
+    const challenge = mountTurnstile(challengeBox, "login");
     const dismiss = () => {
+      challenge.dispose();
       overlay.remove();
       pending = null;
       resolve();
     };
 
     loginBtn.addEventListener("click", () => {
+      const token = challenge.take();
+      if (!token) { errLine.textContent = "请先完成人机验证。"; return; }
       loginBtn.disabled = true;
       errLine.textContent = "";
-      void Harness.login(emailInput.value.trim(), passInput.value)
+      void Harness.login(emailInput.value.trim(), passInput.value, token)
         .then(() => {
           startNotificationPolling();
           showToast("登录成功");
@@ -98,6 +104,7 @@ export function showLoginDialog(reason?: string): Promise<void> {
         })
         .finally(() => {
           loginBtn.disabled = false;
+          if (overlay.isConnected) challenge.reset();
         });
     });
 
@@ -109,7 +116,7 @@ export function showLoginDialog(reason?: string): Promise<void> {
     closeBtn.addEventListener("click", dismiss);
 
     row.append(loginBtn, fullBtn, closeBtn);
-    dialog.append(emailInput, passInput, errLine, row);
+    dialog.append(emailInput, passInput, challengeBox, errLine, row);
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
     emailInput.focus();

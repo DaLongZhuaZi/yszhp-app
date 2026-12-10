@@ -42,6 +42,7 @@ jobs:
         # git bash, so the command is identical to android.yml.
         shell: bash
         env:
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
         run: ./node_modules/.bin/mygo build -platform windows/amd64
       - name: Verify exe (PE magic)

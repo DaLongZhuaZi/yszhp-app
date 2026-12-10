@@ -181,7 +181,7 @@ test("WebHarness S2 auth 90-day ceiling, preview gating, and chunked upload retr
     sleep: async () => undefined,
   });
 
-  await h.login("u@test.com", "Pass1234");
+  await h.login("u@test.com", "Pass1234", "fixture-turnstile");
   // Preview gating: file 22 without companion must throw without sending request.
   await assert.rejects(() => h.previewFile(22), new RegExp(ERR_NO_COMPANION_PDF));
   assert.equal(previewTokenHits, 0);

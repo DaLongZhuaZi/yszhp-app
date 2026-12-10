@@ -244,8 +244,16 @@ export class WebAPIClient {
     return new WebAPIError(resp.status, "", text.trim() || resp.statusText, retryAfter);
   }
 
-  register(email: string, password: string): Promise<RegisterResult> {
-    return this.requestJSON("POST", "/auth/register", { email, password }, "none");
+  register(email: string, password: string, turnstile_token: string): Promise<RegisterResult> {
+    return this.requestJSON("POST", "/auth/register", { email, password, turnstile_token }, "none");
+  }
+
+  forgotPassword(email: string): Promise<{ ok: boolean }> {
+    return this.requestJSON("POST", "/auth/forgot-password", { email }, "none");
+  }
+
+  resetPassword(email: string, code: string, new_password: string): Promise<{ ok: boolean }> {
+    return this.requestJSON("POST", "/auth/reset-password", { email, code, new_password }, "none");
   }
 
   verify(email: string, code: string): Promise<{ verified: boolean }> {
@@ -256,8 +264,8 @@ export class WebAPIClient {
     return this.requestJSON("POST", "/auth/verify-resend", { email }, "none");
   }
 
-  login(email: string, password: string): Promise<LoginResult> {
-    return this.requestJSON("POST", "/auth/login", { email, password }, "none");
+  login(email: string, password: string, turnstile_token: string): Promise<LoginResult> {
+    return this.requestJSON("POST", "/auth/login", { email, password, turnstile_token }, "none");
   }
 
   refresh(refreshToken: string): Promise<LoginResult> {

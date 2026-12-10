@@ -144,8 +144,8 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 
 // ---- Auth ----
 
-func (s *Service) Register(ctx context.Context, email, password string) (*apiclient.RegisterResponse, error) {
-	return s.auth.RegisterV2(ctx, email, password)
+func (s *Service) Register(ctx context.Context, email, password, turnstileToken string) (*apiclient.RegisterResponse, error) {
+	return s.auth.RegisterV2(ctx, email, password, turnstileToken)
 }
 
 func (s *Service) Verify(ctx context.Context, email, code string) error {
@@ -156,8 +156,8 @@ func (s *Service) VerifyResend(ctx context.Context, email string) error {
 	return s.auth.VerifyResendV2(ctx, email)
 }
 
-func (s *Service) Login(ctx context.Context, email, password string) (auth.AuthState, error) {
-	return s.auth.LoginV2(ctx, email, password)
+func (s *Service) Login(ctx context.Context, email, password, turnstileToken string) (auth.AuthState, error) {
+	return s.auth.LoginV2(ctx, email, password, turnstileToken)
 }
 
 func (s *Service) Logout(ctx context.Context) error {
@@ -692,4 +692,12 @@ func (s *Service) GetCollections(ctx context.Context, page, pageSize int) (*apic
 		return e
 	})
 	return out, err
+}
+
+func (s *Service) ForgotPassword(ctx context.Context, email string) error {
+	return s.api.ForgotPassword(ctx, email)
+}
+
+func (s *Service) ResetPassword(ctx context.Context, email, code, password string) error {
+	return s.api.ResetPassword(ctx, email, code, password)
 }

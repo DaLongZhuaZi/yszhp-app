@@ -119,7 +119,7 @@ export class WebServices {
   // ---- Auth ----
   authBinding() {
     return {
-      login: (email: string, password: string): Promise<AuthState> => this.harness.login(email, password),
+      login: (email: string, password: string): Promise<AuthState> => this.harness.login(email, password, ""),
       logout: (): Promise<void> => this.harness.logout(),
       status: (): Promise<AuthState> => this.harness.getSession(),
       ensureFreshToken: async (): Promise<void> => {

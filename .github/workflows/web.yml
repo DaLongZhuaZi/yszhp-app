@@ -23,6 +23,7 @@ jobs:
         run: bun run test:web
       - name: Build standalone Web dist-web
         env:
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           VITE_APP_KEY: ${{ secrets.MIRROR_APP_KEY }}
         run: bun run build:web-app
       - name: Upload dist-web artifact

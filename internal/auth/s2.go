@@ -117,11 +117,11 @@ func (s *Service) saveV2Pair(email string, resp *apiclient.LoginResponse, preser
 }
 
 // RegisterV2 registers a new account via POST /auth/register.
-func (s *Service) RegisterV2(ctx context.Context, email, password string) (*apiclient.RegisterResponse, error) {
+func (s *Service) RegisterV2(ctx context.Context, email, password string, token ...string) (*apiclient.RegisterResponse, error) {
 	if s.api == nil {
 		return nil, ErrLoginUnavailable
 	}
-	return s.api.Register(ctx, strings.TrimSpace(email), password)
+	return s.api.Register(ctx, strings.TrimSpace(email), password, token...)
 }
 
 // VerifyV2 confirms an email address using the 6-digit verification code.
@@ -141,7 +141,7 @@ func (s *Service) VerifyResendV2(ctx context.Context, email string) error {
 }
 
 // LoginV2 authenticates against the unified gateway API and persists the session.
-func (s *Service) LoginV2(ctx context.Context, email, password string) (AuthState, error) {
+func (s *Service) LoginV2(ctx context.Context, email, password string, token ...string) (AuthState, error) {
 	if s.api == nil {
 		return AuthState{}, ErrLoginUnavailable
 	}
@@ -150,7 +150,7 @@ func (s *Service) LoginV2(ctx context.Context, email, password string) (AuthStat
 		return AuthState{}, errors.New("auth: 邮箱和密码不能为空")
 	}
 	s.ClearLegacyOpenListTokens()
-	resp, err := s.api.Login(ctx, email, password)
+	resp, err := s.api.Login(ctx, email, password, token...)
 	if err != nil {
 		return AuthState{}, err
 	}

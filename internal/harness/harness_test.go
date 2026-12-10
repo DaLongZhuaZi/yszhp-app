@@ -120,7 +120,7 @@ func TestHarnessUploadResumeRetryAndDeduplicate(t *testing.T) {
 	)
 
 	ctx := context.Background()
-	if _, err := h.Login(ctx, "a@test.com", "Pass1234"); err != nil {
+	if _, err := h.Login(ctx, "a@test.com", "Pass1234", "fixture-turnstile"); err != nil {
 		t.Fatal(err)
 	}
 	res, err := h.UploadFile(ctx, localFile, UploadOptions{PollIntervalMs: 1, PollTimeoutSeconds: 5})
@@ -200,7 +200,7 @@ func TestHarnessPreviewGatingAndInteractions(t *testing.T) {
 	h := NewService(client, authSvc, st, idx)
 
 	ctx := context.Background()
-	if _, err := h.Login(ctx, "a@test.com", "Pass1234"); err != nil {
+	if _, err := h.Login(ctx, "a@test.com", "Pass1234", "fixture-turnstile"); err != nil {
 		t.Fatal(err)
 	}
 

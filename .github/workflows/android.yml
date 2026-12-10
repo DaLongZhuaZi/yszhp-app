@@ -52,6 +52,7 @@ jobs:
         # (build/android/yszhp-<version>.apk), so each build is moved aside
         # before the next one or it would be overwritten.
         env:
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
         run: |
           ./node_modules/.bin/mygo build -platform android/amd64
@@ -65,6 +66,7 @@ jobs:
         # real ARM64 phones need (the amd64-only 0.0.1 APK was rejected
         # as incompatible on the user's phone).
         env:
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
         run: |
           ./node_modules/.bin/mygo build -platform android/arm64
@@ -184,6 +186,7 @@ jobs:
         # MYGO_ANDROID_KEY_PASSWORD is deliberately unset: it defaults
         # to the keystore password (see the job header).
         env:
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
           MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.THROWAWAY_KEYSTORE_PASSWORD }}
         run: |

@@ -301,13 +301,13 @@ type RegisterResponse struct {
 // Register creates an account: email + password (server enforces
 // ≥8 chars with letters and digits, bcrypt-hashed server-side).
 // 201 → RegisterResponse; 409 → *APIError (email already exists).
-func (c *Client) Register(ctx context.Context, email, password string) (*RegisterResponse, error) {
+func (c *Client) Register(ctx context.Context, email, password string, token ...string) (*RegisterResponse, error) {
 	if strings.TrimSpace(email) == "" || password == "" {
 		return nil, errors.New("apiclient: Register requires a non-empty email and password")
 	}
 	var out RegisterResponse
 	if err := c.do(ctx, http.MethodPost, "/auth/register",
-		map[string]string{"email": email, "password": password}, authNone, &out); err != nil {
+		authCredentials(email, password, token), authNone, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -324,13 +324,13 @@ type LoginResponse struct {
 // 401 → *APIError (wrong password); 403 → banned account. The
 // caller stores the pair (securestore, S2); this package keeps only
 // the in-memory bearer token via SetJWT.
-func (c *Client) Login(ctx context.Context, email, password string) (*LoginResponse, error) {
+func (c *Client) Login(ctx context.Context, email, password string, token ...string) (*LoginResponse, error) {
 	if strings.TrimSpace(email) == "" || password == "" {
 		return nil, errors.New("apiclient: Login requires a non-empty email and password")
 	}
 	var out LoginResponse
 	if err := c.do(ctx, http.MethodPost, "/auth/login",
-		map[string]string{"email": email, "password": password}, authNone, &out); err != nil {
+		authCredentials(email, password, token), authNone, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -770,4 +770,20 @@ func (c *Client) ListMyCollections(ctx context.Context, page, pageSize int) (*Co
 		return nil, err
 	}
 	return &out, nil
+}
+
+func authCredentials(email, password string, token []string) map[string]string {
+	body := map[string]string{"email": email, "password": password}
+	if len(token) > 0 {
+		body["turnstile_token"] = token[0]
+	}
+	return body
+}
+
+func (c *Client) ForgotPassword(ctx context.Context, email string) error {
+	return c.do(ctx, http.MethodPost, "/auth/forgot-password", map[string]string{"email": email}, authNone, nil)
+}
+
+func (c *Client) ResetPassword(ctx context.Context, email, code, password string) error {
+	return c.do(ctx, http.MethodPost, "/auth/reset-password", map[string]string{"email": email, "code": code, "new_password": password}, authNone, nil)
 }
