@@ -67,7 +67,7 @@ function skeleton(parent: HTMLElement, rows = 6): void {
   }
 }
 
-export function renderSearchPage(container: HTMLElement, initialQ: string): () => void {
+export function renderSearchPage(container: HTMLElement, initialQ: string, initialSubject = ""): () => void {
   let alive = true;
   let seq = 0;
   container.innerHTML = "";
@@ -133,16 +133,31 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
       p.className = "muted";
       p.textContent = "没有找到相关资料。试试更短的关键词。";
       el.appendChild(p);
+      if (subject) {
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "option-btn";
+        clear.textContent = "搜索全部学科";
+        clear.onclick = () => {
+          subjectMenu.value = "";
+          subjectMenu.dispatchEvent(new Event("change"));
+        };
+        el.append(clear);
+      }
       results.appendChild(el);
       return;
     }
     items.forEach((it, i) => {
+      const ext = extOf(it.name);
+      const office = isOfficeDocument(it.name);
+      const hasPreview = ext === "pdf" || office && "companionAvailable" in it && it.companionAvailable === true;
+      const download = !it.isDir && isWebRuntime() ? originalFileButton(it.path, it.name, undefined, true) : undefined;
       const row = createFileRow(
           {
             name: it.name,
             size: it.size,
             isDir: it.isDir,
-            subtitle: it.isDir ? "文件夹" : formatSize(it.size),
+            subtitle: [it.isDir ? "文件夹" : ext.toUpperCase() || "文件", it.subject, it.isDir ? "" : formatSize(it.size), hasPreview ? "可预览" : ""].filter(Boolean).join(" · "),
           },
           {
             index: i,
@@ -151,18 +166,20 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
             // directory, as before.
             onClick: () => {
               if (it.isDir) {
-                navigate(catalogUrl(parentPath(it.path)));
+                navigate(catalogUrl(it.path));
               } else if (extOf(it.name) === "pdf") {
-                navigate(pdfUrl(it.path));
+                navigate(pdfUrl(it.path, undefined, isWebRuntime() && it.size <= 50 * 1024 * 1024));
               } else if (isOfficeDocument(it.name)) {
                 navigate(officeUrl(it.path));
+              } else if (download) {
+                download.click();
               } else {
                 navigate(catalogUrl(parentPath(it.path)));
               }
             },
           },
       );
-      if (!it.isDir && isWebRuntime()) row.append(originalFileButton(it.path, it.name, undefined, true));
+      if (download) row.append(download);
       results.append(row);
     });
   };
@@ -183,7 +200,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
     results.appendChild(el);
   };
 
-  let subject = "";
+  let subject = initialSubject;
   const doSearch = async (q: string) => {
     const query = q.trim();
     const mySeq = ++seq;
@@ -211,7 +228,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
     placeholder: "输入文件名或关键词…",
     initialValue: initialQ,
     onSearch: (q) => {
-      replaceHash(searchUrl(q));
+      replaceHash(searchUrl(q, subject));
       void doSearch(q);
     },
   });
@@ -219,20 +236,24 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
   subjectMenu.className = "ui-select";
   subjectMenu.setAttribute("aria-label", "搜索范围");
   subjectMenu.add(new Option("全部学科", ""));
+  if (subject) subjectMenu.add(new Option(subject, subject, true, true));
   subjectMenu.disabled = true;
   subjectMenu.onchange = () => {
     subject = subjectMenu.value;
-    void doSearch(box.element.querySelector("input")?.value ?? "");
+    const query = box.element.querySelector("input")?.value ?? "";
+    replaceHash(searchUrl(query, subject));
+    void doSearch(query);
   };
   void Catalog.listDirectory("/", 1, 0).then(({ items }) => {
     if (!alive) return;
-    for (const item of items) {
-      if (item.isDir) subjectMenu.add(new Option(item.name, item.name));
-    }
+    const subjects = items.filter((item) => item.isDir).map((item) => item.name);
+    if (subject && !subjects.includes(subject)) subjects.unshift(subject);
+    subjectMenu.replaceChildren(new Option("全部学科", ""), ...subjects.map((name) => new Option(name, name)));
+    subjectMenu.value = subject;
     subjectMenu.disabled = subjectMenu.options.length < 2;
     // An initial search may have run before the local index was ready.
     const currentQuery = box.element.querySelector("input")?.value ?? "";
-    if (initialQ && currentQuery.trim() === initialQ.trim() && !subject) void doSearch(currentQuery);
+    if (initialQ && currentQuery.trim() === initialQ.trim()) void doSearch(currentQuery);
   }).catch(() => undefined);
   const controls = document.createElement("div");
   controls.className = "search-controls";

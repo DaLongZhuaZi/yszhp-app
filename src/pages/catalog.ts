@@ -1,3 +1,4 @@
+import { continuePanel } from "../components/continue-panel";
 import { originalFileButton } from "../components/original-file";
 import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
@@ -256,7 +257,9 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   list.className = "file-list";
   main.appendChild(list);
   layout.appendChild(main);
-  container.append(pageHeader("资料目录"), layout);
+  container.append(pageHeader("资料目录"));
+  if (isWebRuntime() && path === "/") container.append(continuePanel());
+  container.append(layout);
 
   // Favorite set for this page instance: one listFavorites call, not
   // one isFavorite per row. Stars paint once it resolves; a failed load

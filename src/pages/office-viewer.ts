@@ -160,7 +160,8 @@ export function renderOfficeViewerPage(
   };
 
   const sections = document.createElement("div");
-  page.appendChild(sections);
+  if (isWebRuntime()) page.insertBefore(sections, page.querySelector(".document-original"));
+  else page.appendChild(sections);
   container.appendChild(page);
 
   const makeSection = (title: string): HTMLElement => {
@@ -386,6 +387,36 @@ export function renderOfficeViewerPage(
       void recordRecentOpen(remotePath, item.name, subject, item.size, ext).catch(() => undefined);
     };
 
+    if (isWebRuntime()) {
+      const preview = makeSection("在线阅读");
+      preview.classList.add("office-preview-hero");
+      if (!companion) {
+        mutedLine(preview, companion === undefined ? "暂时无法检查预览。可以重试或下载原文件。" : "暂无在线预览。你仍可以下载原文件。");
+        if (companion === undefined) actionButton(preview, "重试", load);
+        return;
+      }
+      mutedLine(preview, "直接在资料库阅读，原始文件仍可下载。");
+      const open = actionButton(preview, "预览", () => {
+        if (busy) return;
+        setBusy(true);
+        open.textContent = "正在准备预览…";
+        const name = baseName(companion);
+        void ensureDownloaded(companion, byName.get(name)?.size ?? 0, name, companionLocal || undefined, "preview")
+          .then((local) => {
+            if (!alive) return;
+            if (local) {
+              recordOpen();
+              navigate(pdfUrl(companion, remotePath));
+            } else {
+              open.textContent = "重试预览";
+              setProgress(null, "暂时无法打开。你也可以下载原文件。");
+            }
+          })
+          .finally(() => { if (alive) setBusy(false); });
+      });
+      return;
+    }
+
     // ---- L1: companion PDF ----
     const l1 = makeSection("① 伴生 PDF 预览");
     if (companion) {
@@ -445,7 +476,6 @@ export function renderOfficeViewerPage(
     }
 
     // ---- L3: download + open locally ----
-    if (isWebRuntime()) return;
     const l3 = makeSection("③ 下载原文件并用本地办公软件打开");
     mutedLine(l3, "大于 50MB 下载前会先确认；打开后在系统列表里选择 WPS / Microsoft Office 等应用。");
     actionButton(l3, "下载并用本地办公软件打开", () => {

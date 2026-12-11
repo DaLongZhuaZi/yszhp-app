@@ -1,3 +1,4 @@
+import { setWebReading } from "../services/web-reading";
 // PDF reader page: lightweight custom pdf.js viewer (no viewer.html).
 //
 // Local files are fed to pdf.js over the yszhp-files:// scheme
@@ -23,7 +24,7 @@ import {
   recordRecentOpen,
   saveReadingProgress,
 } from "../services/library";
-import { downloadFile, getTask, onDownloadProgress } from "../services/download";
+import { downloadFile, downloadPreviewFile, getTask, onDownloadProgress } from "../services/download";
 import { preparePdf, type PreparedFile } from "../services/reader";
 import { isWebRuntime } from "../platform/bridge";
 import { originalFileButton } from "../components/original-file";
@@ -64,7 +65,7 @@ function clampPage(n: number, total: number): number {
   return Math.max(1, Math.min(total, Math.floor(n) || 1));
 }
 
-export function renderPdfReaderPage(container: HTMLElement, remotePath: string, originalPath = remotePath): () => void {
+export function renderPdfReaderPage(container: HTMLElement, remotePath: string, originalPath = remotePath, autoOpen = false): () => void {
   let alive = true;
   let seq = 0;
   let doc: PDFDoc | null = null;
@@ -399,6 +400,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     prevBtn.disabled = target <= 1;
     nextBtn.disabled = target >= totalPages;
     scheduleSave(target);
+    if (isWebRuntime()) setWebReading({ path: remotePath, original: originalPath, page: target });
     paintPage(target);
   };
 
@@ -623,7 +625,8 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   let downloadUnsub: (() => void) | null = null;
   const startDownload = (prepared: PreparedFile): void => {
     showState("loading", "正在开始下载…");
-    void downloadFile(remotePath)
+    const download = isWebRuntime() && remotePath.startsWith("/dl/community/_preview/") ? downloadPreviewFile : downloadFile;
+    void download(remotePath)
       .then((taskId) => {
         if (!alive) return;
         showState("loading", "正在下载… 0%");
@@ -685,7 +688,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn";
-    btn.textContent = "下载后阅读";
+    btn.textContent = note ? "重试预览" : "下载后阅读";
     btn.addEventListener("click", () => startDownload(prepared));
     stateArea.appendChild(btn);
     const back = document.createElement("button");
@@ -712,6 +715,11 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     }
     if (!alive) return;
     if (!prepared.downloaded) {
+      if (autoOpen && prepared.sizeBytes <= 50 * 1024 * 1024) {
+        autoOpen = false;
+        startDownload(prepared);
+        return;
+      }
       showNotDownloaded(prepared);
       return;
     }
@@ -767,15 +775,15 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "btn";
-      retry.textContent = "重新下载";
-      retry.addEventListener("click", () => startDownload(prepared));
+      retry.textContent = "重试预览";
+      retry.addEventListener("click", () => void load());
       stateArea.appendChild(retry);
       const back = document.createElement("button");
       back.type = "button";
       back.className = "link-btn";
       back.style.cssText = "margin-left:8px;";
       back.textContent = "返回离线库";
-      back.addEventListener("click", () => navigate("#/library"));
+      back.addEventListener("click", () => navigate(getBackTarget("#/library")));
       stateArea.appendChild(back);
       return;
     }
@@ -785,13 +793,14 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     pageInput.max = String(totalPages);
     main.style.display = "";
     toolbar.style.display = "";
+    if (isWebRuntime()) root.classList.add("reader-ready");
     stateArea.innerHTML = "";
     // Resume where the user left off; a first open starts at page 1.
     const progress = await getReadingProgress(remotePath);
     if (!alive) return;
     const startPage = clampPage(progress?.lastPage ?? 1, totalPages);
     // A successful open is a recent item (same as the library page).
-    void recordRecentOpen(remotePath, baseName(remotePath), subjectOf(remotePath), prepared.sizeBytes, "pdf").catch(
+    void recordRecentOpen(remotePath, baseName(originalPath), subjectOf(originalPath), prepared.sizeBytes, "pdf").catch(
       () => undefined,
     );
     void loadOutline();

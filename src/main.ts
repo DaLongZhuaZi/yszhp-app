@@ -1,3 +1,4 @@
+import { listTasks, onDownloadProgress } from "./services/download";
 // App shell: bottom tab bar + route rendering + login gate + toast.
 // Tabs: 目录 / 搜索 / 下载 / 离线库 / 设置 are live pages (M5 added
 // settings). #/login is a standalone notice page (no tab): the source
@@ -28,6 +29,30 @@ for (const tab of tabButtons) {
     const hash = TAB_HASH[tab.dataset.route ?? ""];
     if (hash) navigate(hash);
   });
+}
+
+if (isWebRuntime()) {
+  const downloads = tabButtons.find((tab) => tab.dataset.route === "downloads")!;
+  let timer: number | undefined;
+  const updateDownloads = async () => {
+    try {
+      const active = (await listTasks()).filter((task) => task.status === "queued" || task.status === "running").length;
+      downloads.dataset.count = active ? String(active) : "";
+      downloads.setAttribute("aria-label", active ? `下载，${active} 项进行中` : "下载");
+      if (active && timer === undefined) timer = window.setTimeout(() => {
+        timer = undefined;
+        void updateDownloads();
+      }, 4000);
+    } catch { /* Offline task storage may be unavailable. */ }
+  };
+  onDownloadProgress(() => {
+    if (timer === undefined) timer = window.setTimeout(() => {
+      timer = undefined;
+      void updateDownloads();
+    }, 300);
+  });
+  window.addEventListener("focus", () => void updateDownloads());
+  void updateDownloads();
 }
 
 let cleanup: (() => void) | null = null;
@@ -89,7 +114,7 @@ function render(route: Route): void {
   if (route.name === "catalog") {
     cleanup = renderCatalogPage(page, route.path);
   } else if (route.name === "search") {
-    cleanup = renderSearchPage(page, route.q);
+    cleanup = renderSearchPage(page, route.q, route.subject);
   } else if (route.name === "downloads") {
     cleanup = renderDownloadsPage(page);
   } else if (route.name === "uploads") {
@@ -103,7 +128,7 @@ function render(route: Route): void {
   } else if (route.name === "storage") {
     void loadPage(id, route, () => import("./pages/storage").then(({ renderStoragePage }) => () => renderStoragePage(page)));
   } else if (route.name === "pdf") {
-    void loadPage(id, route, () => import("./pages/pdf-reader").then(({ renderPdfReaderPage }) => () => renderPdfReaderPage(page, route.remote, route.original)));
+    void loadPage(id, route, () => import("./pages/pdf-reader").then(({ renderPdfReaderPage }) => () => renderPdfReaderPage(page, route.remote, route.original, route.auto)));
   } else if (route.name === "office") {
     void loadPage(id, route, () => import("./pages/office-viewer").then(({ renderOfficeViewerPage }) => () => renderOfficeViewerPage(page, route.remote)));
   }

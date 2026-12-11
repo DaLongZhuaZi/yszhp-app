@@ -36,12 +36,12 @@ export class LocalSearch {
       ? new Set((await this.db.getCachedFiles()).filter((file) => file.tier === "offline").map((file) => file.remotePath))
       : null;
 
-    const results: SearchResultItem[] = [];
+    const results: Array<SearchResultItem & { companionAvailable: boolean }> = [];
     for (const { node, text } of this.prepared) {
       if (filter && node.subject !== filter || offline && !offline.has(node.path) ||
           !tokens.every((token) => text.includes(token))) continue;
       results.push({ path: node.path, name: node.name, subject: node.subject, isDir: node.isDir,
-        size: node.size, via: "like", source: "local" });
+        size: node.size, via: "like", source: "local", companionAvailable: Boolean(node.companionHas || node.companionPdfPath) });
       if (results.length >= (limit > 0 ? limit : 100)) break;
     }
     return results;

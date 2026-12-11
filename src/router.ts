@@ -11,14 +11,14 @@
 
 export type Route =
   | { name: "catalog"; path: string }
-  | { name: "search"; q: string }
+  | { name: "search"; q: string; subject: string }
   | { name: "downloads"; page: "downloads" }
   | { name: "uploads" }
   | { name: "library" }
   | { name: "login" }
   | { name: "settings" }
   | { name: "storage" }
-  | { name: "pdf"; remote: string; original?: string }
+  | { name: "pdf"; remote: string; original?: string; auto?: boolean }
   | { name: "office"; remote: string };
 
 export function parseHash(hash: string): Route {
@@ -26,7 +26,7 @@ export function parseHash(hash: string): Route {
   const [pathPart = "", queryPart] = raw.split("?");
   const params = new URLSearchParams(queryPart ?? "");
   if (pathPart === "/search") {
-    return { name: "search", q: params.get("q") ?? "" };
+    return { name: "search", q: params.get("q") ?? "", subject: params.get("subject") ?? "" };
   }
   if (pathPart === "/downloads") {
     return { name: "downloads", page: "downloads" };
@@ -47,7 +47,7 @@ export function parseHash(hash: string): Route {
     return { name: "storage" };
   }
   if (pathPart === "/pdf") {
-    return { name: "pdf", remote: params.get("remote") ?? "", original: params.get("original") || undefined };
+    return { name: "pdf", remote: params.get("remote") ?? "", original: params.get("original") || undefined, auto: params.get("read") === "1" };
   }
   if (pathPart === "/office") {
     return { name: "office", remote: params.get("remote") ?? "" };
@@ -60,12 +60,15 @@ export function catalogUrl(path: string): string {
   return path === "/" ? "#/catalog" : `#/catalog?path=${encodeURIComponent(path)}`;
 }
 
-export function searchUrl(q: string): string {
-  return q === "" ? "#/search" : `#/search?q=${encodeURIComponent(q)}`;
+export function searchUrl(q: string, subject = ""): string {
+  const query = new URLSearchParams();
+  if (q) query.set("q", q);
+  if (subject) query.set("subject", subject);
+  return query.size ? "#/search?" + query : "#/search";
 }
 
-export function pdfUrl(remotePath: string, original?: string): string {
-  return `#/pdf?remote=${encodeURIComponent(remotePath)}` + (original ? `&original=${encodeURIComponent(original)}` : "");
+export function pdfUrl(remotePath: string, original?: string, auto = false): string {
+  return `#/pdf?remote=${encodeURIComponent(remotePath)}` + (original ? `&original=${encodeURIComponent(original)}` : "") + (auto ? "&read=1" : "");
 }
 
 export function officeUrl(remotePath: string): string {
@@ -83,7 +86,8 @@ export function navigate(hash: string): void {
 
 /** Update the hash without firing a route re-render (e.g. typing in search). */
 export function replaceHash(hash: string): void {
-  history.replaceState(null, "", hash);
+  history.replaceState(history.state, "", hash);
+  currentRouteHash = currentHashString();
 }
 
 const scrollByHash = new Map<string, number>();

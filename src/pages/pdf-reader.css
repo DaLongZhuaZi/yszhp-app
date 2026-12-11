@@ -132,3 +132,15 @@
     linear-gradient(currentColor, currentColor) right bottom / 2px 7px;
   background-repeat: no-repeat;
 }
+
+@media (max-width: 640px) {
+  .pdf-reader-page.reader-ready .reader-toolbar {
+    position: fixed;
+    inset-inline: 10px;
+    bottom: calc(var(--tab-h) + 8px + env(safe-area-inset-bottom, 0px));
+    z-index: 19;
+  }
+  .pdf-reader-page.reader-ready .reader-viewport { max-height: calc(100dvh - 310px); }
+  .pdf-reader-page.reader-ready:fullscreen .reader-toolbar { bottom: 8px; }
+  .pdf-reader-page.reader-ready:fullscreen .reader-viewport { max-height: calc(100dvh - 165px); }
+}
