@@ -85,16 +85,19 @@ jobs:
       - name: Set NDK home
         run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile
-      - name: Decode release keystore to runner temp
+      - name: Decode and verify release keystore
         env:
           MYGO_ANDROID_KEYSTORE_BASE64: ${{ secrets.MYGO_ANDROID_KEYSTORE_BASE64 }}
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$MYGO_ANDROID_KEYSTORE_BASE64" ]; then
-            echo "ERROR: MYGO_ANDROID_KEYSTORE_BASE64 secret is empty" >&2
+          if [ -z "$MYGO_ANDROID_KEYSTORE_BASE64" ] || [ -z "$MYGO_ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "ERROR: Android keystore secret is empty" >&2
             exit 1
           fi
           printf '%s' "$MYGO_ANDROID_KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/yszhp-release.jks"
           chmod 600 "${{ runner.temp }}/yszhp-release.jks"
+          keytool -list -keystore "${{ runner.temp }}/yszhp-release.jks" \
+            -storepass "$MYGO_ANDROID_KEYSTORE_PASSWORD" -alias yszhp-upload >/dev/null
       - name: Inject release keystore into mygo.config.ts (transient)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/yszhp-release.jks
@@ -115,7 +118,7 @@ jobs:
       - name: Go vet & test
         run: |
           go vet ./...
-          go test ./...
+          go test -p 1 ./...
       - name: Build Android APK (arm64, release-signed)
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
@@ -191,7 +194,7 @@ jobs:
       - name: Go vet & test
         run: |
           go vet ./...
-          go test ./...
+          go test -p 1 ./...
       - name: Build Windows exe (amd64)
         shell: bash
         env:
