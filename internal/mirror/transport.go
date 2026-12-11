@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net"
 	"net/http"
@@ -183,6 +184,20 @@ func (s *Service) contextErr(taskID string) error {
 func (s *Service) handleResponse(ctx context.Context, t *DownloadTask, node string, resp *http.Response, offset int64) (responseOutcome, error) {
 	defer resp.Body.Close()
 
+	// Wait for the previous response to release the part file before
+	// truncating, appending or renaming it. Do not serialize HTTP itself.
+	guard := &s.fileLocks[crc32.ChecksumIEEE([]byte(t.PartPath))%uint32(len(s.fileLocks))]
+	guard.Lock()
+	defer guard.Unlock()
+	if ctx.Err() != nil {
+		return s.outcomeForCanceled(t), s.contextErr(t.ID)
+	}
+	if offset > 0 && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+		if current, _ := partSize(t.PartPath); current != offset {
+			return outcomeRestart, nil
+		}
+	}
+
 	// Remember the ETag for If-Range on the next resume.
 	if etag := resp.Header.Get("ETag"); etag != "" {
 		t.ETag = etag
@@ -269,6 +284,9 @@ func (s *Service) streamBody(ctx context.Context, t *DownloadTask, body io.Reade
 		default:
 		}
 		n, rerr := body.Read(buf)
+		if ctx.Err() != nil {
+			return s.outcomeForCanceled(t), s.contextErr(t.ID)
+		}
 		if n > 0 {
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				return outcomeNodeFailed, fmt.Errorf("write .part: %w", werr)
