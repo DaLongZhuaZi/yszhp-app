@@ -150,11 +150,13 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   const zoomInBtn = icon(zoom, "+", "放大");
   const tools = group();
   const outlineBtn = icon(tools, "☷", "目录大纲");
-  const searchToggleBtn = icon(tools, "⌕", "搜索 PDF");
+  const searchToggleBtn = icon(tools, "", "搜索 PDF");
+  searchToggleBtn.classList.add("reader-icon-search");
   outlineBtn.setAttribute("aria-expanded", "false");
   searchToggleBtn.setAttribute("aria-expanded", "false");
   const rotationBtn = icon(tools, "↻", "顺时针旋转");
-  const fullBtn = icon(tools, "⛶", "切换全屏");
+  const fullBtn = icon(tools, "", "切换全屏");
+  fullBtn.classList.add("reader-icon-full");
   fullBtn.hidden = !document.fullscreenEnabled;
   const more = document.createElement("select");
   more.className = "reader-select reader-more";

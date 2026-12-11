@@ -95,3 +95,40 @@
   .pdf-reader-page .reader-toolbar { justify-content: flex-start; }
   .reader-control-group { gap: 2px; }
 }
+
+.reader-icon-search, .reader-icon-full { position: relative; }
+.reader-icon-search::before, .reader-icon-search::after, .reader-icon-full::before {
+  content: "";
+  position: absolute;
+}
+.reader-icon-search::before {
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  left: 12px;
+  top: 11px;
+}
+.reader-icon-search::after {
+  left: 23px;
+  top: 23px;
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+  transform-origin: left center;
+}
+.reader-icon-full::before {
+  inset: 11px;
+  background:
+    linear-gradient(currentColor, currentColor) left top / 7px 2px,
+    linear-gradient(currentColor, currentColor) left top / 2px 7px,
+    linear-gradient(currentColor, currentColor) right top / 7px 2px,
+    linear-gradient(currentColor, currentColor) right top / 2px 7px,
+    linear-gradient(currentColor, currentColor) left bottom / 7px 2px,
+    linear-gradient(currentColor, currentColor) left bottom / 2px 7px,
+    linear-gradient(currentColor, currentColor) right bottom / 7px 2px,
+    linear-gradient(currentColor, currentColor) right bottom / 2px 7px;
+  background-repeat: no-repeat;
+}
