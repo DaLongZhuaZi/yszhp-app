@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>云上杂货铺 · 客户端下载与更新记录</title>
+    <meta
+      name="description"
+      content="云上杂货铺（yszhp）Android、Windows 与 Web 客户端官方发布页，提供国内镜像高速下载、GitHub 原生发布链接、SHA-256 校验与完整版本更新记录。"
+    />
+    <link rel="icon" type="image/png" href="/brand/favicon.png" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("yszhp_release_theme");
+          if (t === "light" || t === "dark") {
+            document.documentElement.setAttribute("data-theme", t);
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="./" aria-label="云上杂货铺发布中心首页">
+          <img
+            class="brand-logo"
+            src="/brand/logo.webp"
+            alt="云上杂货铺标志"
+            width="44"
+            height="34"
+          />
+          <div class="brand-text">
+            <strong>云上杂货铺</strong>
+            <span>客户端发布中心</span>
+          </div>
+        </a>
+
+        <nav class="topbar-nav" aria-label="站点导航">
+          <a class="nav-link" href="#downloads">安装包下载</a>
+          <a class="nav-link" href="#mirrors">加速说明</a>
+          <a class="nav-link" href="#changelog">更新记录</a>
+          <a
+            class="nav-link"
+            href="https://sz1.superterra.online:7443/"
+            target="_blank"
+            rel="noopener"
+            >Web 在线版</a
+          >
+          <a
+            class="nav-link"
+            href="https://github.com/DaLongZhuaZi/yszhp-app/releases"
+            target="_blank"
+            rel="noopener"
+            >GitHub Releases</a
+          >
+          <button
+            id="theme-toggle"
+            type="button"
+            class="theme-btn"
+            aria-label="切换页面主题"
+            title="切换浅色/深色/跟随系统"
+          >
+            主题：跟随系统
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <section class="hero surface" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <div class="hero-badges">
+            <span id="latest-tag-badge" class="badge badge-accent">正在获取最新版本…</span>
+            <span id="latest-date-badge" class="badge badge-muted">同步中</span>
+            <span id="data-source-badge" class="badge badge-ok">镜像直连就绪</span>
+          </div>
+          <h1 id="hero-title">云上杂货铺跨端客户端</h1>
+          <p class="hero-desc">
+            基于 Go / MyGo 构建的原生 Android 与 Windows 客户端，以及同源离线 Web 应用。本站提供
+            <strong>腾讯深圳镜像高速直连</strong> 与 <strong>GitHub 官方 Release</strong>
+            双渠道下载，并附带完整 SHA-256 校验值与签名指纹。
+          </p>
+          <div class="hero-meta">
+            <div>
+              <span class="meta-label">包名 / 标识</span>
+              <code>com.dalongzhuazi.yszhp</code>
+            </div>
+            <div>
+              <span class="meta-label">Android 签名指纹 (SHA-256)</span>
+              <div class="inline-copy">
+                <code id="cert-fingerprint" title="点击或使用右侧按钮复制指纹"
+                  >96:DF:8E:59:41:25:4C:86:52:C4:FD:1A:5E:0C:7A:32:EE:DD:49:38:96:26:90:FD:DD:AF:2D:DB:65:54:6D:4C</code
+                >
+                <button
+                  type="button"
+                  class="mini-btn"
+                  data-copy-target="cert-fingerprint"
+                >
+                  复制指纹
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside id="recommended-card" class="recommended-box" aria-live="polite">
+          <div class="rec-kicker">为当前设备推荐</div>
+          <div id="rec-title" class="rec-title">正在识别系统平台…</div>
+          <p id="rec-subtitle" class="rec-subtitle">加载最新版元数据中，请稍候</p>
+          <div id="rec-actions" class="rec-actions"></div>
+          <div id="rec-hash" class="rec-hash"></div>
+        </aside>
+      </section>
+
+      <section id="downloads" class="section" aria-labelledby="downloads-title">
+        <div class="section-head">
+          <div>
+            <h2 id="downloads-title">全平台安装包下载</h2>
+            <p class="section-sub">
+              每个安装包均提供「镜像加速下载（推荐）」与「GitHub 原生下载」两种方式，文件内容与哈希完全一致。
+            </p>
+          </div>
+          <div class="section-actions">
+            <select id="version-select" class="select-input" aria-label="选择要下载的发布版本"></select>
+            <button id="refresh-btn" type="button" class="btn btn-ghost">刷新发布清单</button>
+          </div>
+        </div>
+
+        <div id="status-banner" class="status-banner hidden" role="status"></div>
+        <div id="platform-grid" class="platform-grid"></div>
+      </section>
+
+      <section id="mirrors" class="section" aria-labelledby="mirrors-title">
+        <div class="section-head">
+          <div>
+            <h2 id="mirrors-title">下载通道与校验说明</h2>
+            <p class="section-sub">根据网络环境选择合适的下载渠道，下载后建议核对 SHA-256 校验值。</p>
+          </div>
+        </div>
+
+        <div class="mirror-grid">
+          <article class="surface info-card">
+            <div class="info-head">
+              <span class="badge badge-ok">推荐 · 国内直连</span>
+              <h3>渠道一：深圳镜像高速直连</h3>
+            </div>
+            <p>
+              由自有节点 <code>sz1.superterra.online:7443</code>（同时支持
+              <code>lib.superterra.online:7443</code>）本地缓存与高速 CDN 代理提供，自动同步 GitHub
+              Releases 资产并校验哈希，支持 HTTP <code>Range</code> 断点续传，无需特殊网络环境。
+            </p>
+            <ul class="bullet-list">
+              <li>文件直链格式：<code>/releases/files/&lt;tag&gt;/&lt;文件名&gt;</code></li>
+              <li>备用实时代理：<code>/release-downloads/&lt;tag&gt;/&lt;文件名&gt;</code></li>
+            </ul>
+          </article>
+
+          <article class="surface info-card">
+            <div class="info-head">
+              <span class="badge badge-info">官方源</span>
+              <h3>渠道二：GitHub Releases 原生通道</h3>
+            </div>
+            <p>
+              由 GitHub Actions CI 自动构建并签名直接发布至
+              <code>github.com/DaLongZhuaZi/yszhp-app/releases</code>，适合海外网络或对照查验官方原始附件与
+              <code>SHA256SUMS.txt</code>。
+            </p>
+            <ul class="bullet-list">
+              <li>每次发版自动生成 <code>SHA256SUMS.txt</code> 与 <code>release-manifest.json</code></li>
+              <li>Android 正式版经专用签名证书签发，后续版本可直接覆盖升级</li>
+            </ul>
+          </article>
+
+          <article class="surface info-card">
+            <div class="info-head">
+              <span class="badge badge-muted">完整性校验</span>
+              <h3>如何校验安装包完整性</h3>
+            </div>
+            <p>下载完成后可通过以下命令比对本页展示的 SHA-256 值或 <code>SHA256SUMS.txt</code>：</p>
+            <div class="cmd-block">
+              <div class="cmd-label">Windows (PowerShell)</div>
+              <code>Get-FileHash .\yszhp-*.zip -Algorithm SHA256</code>
+            </div>
+            <div class="cmd-block">
+              <div class="cmd-label">Linux / macOS / Termux</div>
+              <code>sha256sum -c SHA256SUMS.txt --ignore-missing</code>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="changelog" class="section" aria-labelledby="changelog-title">
+        <div class="section-head">
+          <div>
+            <h2 id="changelog-title">更新记录（Changelog）</h2>
+            <p class="section-sub">展示历次正式发行版本及早期开发里程碑变更详情。</p>
+          </div>
+          <div class="filter-bar">
+            <input
+              id="changelog-search"
+              type="search"
+              class="search-input"
+              placeholder="搜索版本号或更新内容…"
+              aria-label="搜索更新记录"
+            />
+            <div class="segmented" role="group" aria-label="筛选更新记录类型">
+              <button type="button" class="seg-btn active" data-filter="all">全部版本</button>
+              <button type="button" class="seg-btn" data-filter="released">仅含安装包</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="changelog-list" class="changelog-list"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <p>云上杂货铺（yszhp）· 多端客户端发布页 · 同步自 GitHub Releases &amp; 深圳镜像节点</p>
+        <div class="footer-links">
+          <a href="https://sz1.superterra.online:7443/" target="_blank" rel="noopener">Web 主站</a>
+          <a href="https://lib.superterra.online:7443/" target="_blank" rel="noopener">镜像备用入口</a>
+          <a href="https://github.com/DaLongZhuaZi/yszhp-app" target="_blank" rel="noopener">项目仓库</a>
+        </div>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
