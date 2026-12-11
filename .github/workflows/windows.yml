@@ -13,7 +13,7 @@ name: Windows app build
 # yszhp-setup-<version>-amd64.exe. The whole directory is uploaded.
 on:
   push:
-    branches: [codex/native-parity, main, mygo-app, feat/client-alignment, codex/web-directory-index]
+    branches: [codex/client-updates, codex/native-parity, main, mygo-app, feat/client-alignment, codex/web-directory-index]
   workflow_dispatch:
 
 jobs:
@@ -43,7 +43,7 @@ jobs:
         shell: bash
         env:
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
-          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }} -X yszhp-mygo-spike/internal/updater.PublicKey=${{ vars.UPDATE_PUBLIC_KEY }}"
         run: ./node_modules/.bin/mygo build -platform windows/amd64
       - name: Normalize executable artifact name
         shell: pwsh

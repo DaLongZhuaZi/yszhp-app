@@ -1,57 +1,4 @@
-// Package updater is the M6c in-app update channel for Android.
-//
-// Why a custom updater instead of mygo's built-in one, verified against
-// mygo v0.10.0 source (module cache github.com/egoist/mygo@v0.10.0):
-//
-//   - docs/mobile/README.md: "What phones lack does nothing: ... the
-//     updater (stores update apps)." The built-in Updater is desktop-only.
-//   - updater.go installUpdate downloads a tar.gz archive and swaps the
-//     app's directory; an Android APK cannot be replaced that way — only
-//     the system package installer can install an APK.
-//   - cmd/mygo/android.go buildAndroid writes no update manifest, and the
-//     Android Go build (android.go:155-159) never gets the update ldflags
-//     (updates.go updateFlags is only wired into buildPlatform, build.go:267).
-//   - mygo v0.10.0 exposes no API to fire an install intent: Shell.OpenPath
-//     on Android is an ACTION_SEND share sheet (internal/mobile/services.go
-//     shell.OpenPath -> wire.ShareFile; HostImpl.kt shareFile builds
-//     Intent.ACTION_SEND), not ACTION_VIEW with the package-archive MIME
-//     type, so it cannot trigger the package installer either.
-//
-// So this package implements check + download + verify, and installation
-// is a sideload the user confirms: the verified APK is written to the
-// app's external files directory (mygo.PathDocuments on Android resolves
-// to getExternalFilesDir, which a file manager can see) and the settings
-// page shows the exact path plus the tap-to-install steps. The system
-// installer then verifies the APK's release signature against the
-// installed app: same keystore key = update allowed, different key =
-// install refused. That is also why the M6b keystore must never rotate
-// casually (see docs/release-signing-design.md).
-//
-// Trust model (mirrors mygo's own update.Manifest, internal/update):
-//
-//   - The feed is a plain JSON file; anyone who can tamper with it can
-//     also recompute a sha256, so sha256 alone authenticates nothing.
-//   - Authenticity comes from an Ed25519 signature over the SHA-256 of
-//     the APK bytes (base64), checked against PublicKey, the base64 public
-//     key (contents of mygo-update.pub, as produced by `mygo keygen`).
-//     A tampered feed cannot forge a signature for a tampered APK without
-//     the private key; a feed pointing at an older, legitimately signed
-//     APK is blocked by the versionCode comparison (no downgrades).
-//   - PublicKey is empty until the release keypair exists (coordinator
-//     step: `mygo keygen`, private key into CI, public key here). While
-//     it is empty, DownloadUpdate refuses to leave an installable file
-//     behind (ErrUpdateKeyNotConfigured, fail closed). CheckForUpdate
-//     works without it: version comparison needs no key.
-//
-// Feed layout (one feed per ABI, flat fields per the M6c brief):
-//
-//	https://dl.superterra.online:7443/dl/updates/android/feed-<arch>.json
-//	https://us1.superterra.online:7443/dl/updates/android/feed-<arch>.json
-//
-// where <arch> is runtime.GOARCH (arm64 / amd64). The feed is a file in
-// the mirror's backing store, fetched with X-App-Key like any other
-// mirror download; hosting it is a later batch, M6c only implements the
-// client. See docs/release-signing-design.md for the publish side.
+// Package updater checks release feeds and downloads verified native packages.
 package updater
 
 import (
@@ -90,15 +37,18 @@ var PublicKey string
 // sha256 and changelog are the M6c minimum; signature/size/publishedAt/
 // minVersionCode are the authenticity and rollout fields.
 type Feed struct {
-	Version        string `json:"version"`
-	VersionCode    int    `json:"versionCode"`
-	APKURL         string `json:"apkUrl"`
-	SHA256         string `json:"sha256"`
-	Signature      string `json:"signature"`
-	Size           int64  `json:"size"`
-	Changelog      string `json:"changelog"`
-	PublishedAt    string `json:"publishedAt,omitempty"`
-	MinVersionCode int    `json:"minVersionCode,omitempty"`
+	Version           string `json:"version"`
+	VersionCode       int    `json:"versionCode"`
+	APKURL            string `json:"apkUrl,omitempty"`
+	InstallerURL      string `json:"installerUrl,omitempty"`
+	Available         *bool  `json:"available,omitempty"`
+	SHA256            string `json:"sha256"`
+	Signature         string `json:"signature"`
+	ManifestSignature string `json:"manifestSignature,omitempty"`
+	Size              int64  `json:"size"`
+	Changelog         string `json:"changelog"`
+	PublishedAt       string `json:"publishedAt,omitempty"`
+	MinVersionCode    int    `json:"minVersionCode,omitempty"`
 }
 
 // UpdateInfo is what CheckForUpdate returns for a newer version.
@@ -273,16 +223,52 @@ func comparePrerelease(a, b string) int {
 // negative size is rejected outright; a missing signature is allowed at
 // parse time (the install step refuses it) so that CheckForUpdate can
 // still report "a new version exists" before the keypair exists.
+func (f *Feed) packageURL() string {
+	if f.InstallerURL != "" {
+		return f.InstallerURL
+	}
+	return f.APKURL
+}
+
+// ManifestPayload binds a package to its version, size, URL and release notes.
+func (f *Feed) ManifestPayload() []byte {
+	var message strings.Builder
+	for _, field := range []string{"yszhp-client-update-v1", f.Version, strconv.Itoa(f.VersionCode),
+		f.packageURL(), f.SHA256, strconv.FormatInt(f.Size, 10), f.Signature,
+		f.PublishedAt, strconv.Itoa(f.MinVersionCode), f.Changelog} {
+		fmt.Fprintf(&message, "%d:%s\n", len(field), field)
+	}
+	return []byte(message.String())
+}
+
+func (f *Feed) verifyManifest() error {
+	if PublicKey == "" {
+		return ErrUpdateKeyNotConfigured
+	}
+	pub, err := parsePublicKey(PublicKey)
+	if err != nil {
+		return err
+	}
+	sig, err := base64.StdEncoding.DecodeString(f.ManifestSignature)
+	if err != nil || !ed25519.Verify(pub, f.ManifestPayload(), sig) {
+		return fmt.Errorf("%w: manifest signature mismatch", ErrFeedInvalid)
+	}
+	return nil
+}
+
 func (f *Feed) Validate() error {
+	if f.Available != nil && !*f.Available {
+		return nil
+	}
 	if _, _, _, _, err := parseSemver(f.Version); err != nil {
 		return fmt.Errorf("%w: version %q: %v", ErrFeedInvalid, f.Version, err)
 	}
 	if f.VersionCode <= 0 {
 		return fmt.Errorf("%w: versionCode %d is not positive", ErrFeedInvalid, f.VersionCode)
 	}
-	u, err := url.Parse(f.APKURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("%w: apkUrl %q is not an https URL", ErrFeedInvalid, f.APKURL)
+	u, err := url.Parse(f.packageURL())
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return fmt.Errorf("%w: apkUrl %q is not an https URL", ErrFeedInvalid, f.packageURL())
 	}
 	if len(f.SHA256) != 64 {
 		return fmt.Errorf("%w: sha256 %q is not 64 hex characters", ErrFeedInvalid, f.SHA256)
@@ -312,6 +298,10 @@ type Service struct {
 	http           *http.Client
 	appKey         string
 	downloadDir    string
+	platform       string
+	arch           string
+	downloadMu     sync.Mutex
+	downloadedFeed *Feed
 
 	mu             sync.Mutex
 	lastCheckAt    time.Time
@@ -321,6 +311,34 @@ type Service struct {
 
 // Option configures a Service.
 type Option func(*Service)
+
+// WithPlatform selects the public update channel for the packaged runtime.
+func WithPlatform(platform, arch string) Option {
+	return func(s *Service) {
+		s.platform, s.arch = platform, arch
+		s.feedURLs = []string{"https://lib.superterra.online:7443/app-updates/" + platform + "/feed-" + arch + ".json"}
+		if platform == "android" {
+			s.feedURLs = append(s.feedURLs, DefaultFeedURLs()...)
+		}
+		s.http.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 4 || !releaseHost(req.URL) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+	}
+}
+
+func releaseHost(u *url.URL) bool {
+	if u == nil || u.Scheme != "https" || u.Port() != "7443" || u.User != nil {
+		return false
+	}
+	switch u.Hostname() {
+	case "lib.superterra.online", "api.superterra.online", "dl.superterra.online", "us1.superterra.online":
+		return true
+	}
+	return false
+}
 
 // WithFeedURLs overrides the feed URL list (tests point at httptest
 // servers; production uses DefaultFeedURLs).
@@ -370,8 +388,9 @@ func NewService(currentVersion string, opts ...Option) (*Service, error) {
 		currentVersion: currentVersion,
 		currentCode:    code,
 		feedURLs:       DefaultFeedURLs(),
-		http:           &http.Client{Timeout: 30 * time.Second},
+		http:           &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 20 * time.Second}},
 		appKey:         config.AppKey,
+		arch:           runtime.GOARCH,
 	}
 	for _, o := range opts {
 		o(s)
@@ -396,6 +415,13 @@ func (s *Service) CheckForUpdate() (*UpdateInfo, error) {
 		CurrentVersion:     s.currentVersion,
 		CurrentVersionCode: s.currentCode,
 	}
+	if feed.Available != nil && !*feed.Available {
+		s.mu.Lock()
+		s.lastCheckAt = time.Now()
+		s.lastUpdate = nil
+		s.mu.Unlock()
+		return nil, nil
+	}
 	if feed.MinVersionCode > 0 && s.currentCode < feed.MinVersionCode {
 		info.Force = true
 	}
@@ -407,7 +433,7 @@ func (s *Service) CheckForUpdate() (*UpdateInfo, error) {
 		s.lastUpdate = nil
 	}
 	s.mu.Unlock()
-	if feed.VersionCode <= s.currentCode {
+	if feed.VersionCode <= s.currentCode || CompareVersions(feed.Version, s.currentVersion) <= 0 {
 		return nil, nil
 	}
 	return info, nil
@@ -455,7 +481,7 @@ func (s *Service) fetchOneFeed(feedURL string) (*Feed, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.appKey != "" {
+	if s.appKey != "" && (s.platform == "" || req.URL.Hostname() != "lib.superterra.online") {
 		req.Header.Set("X-App-Key", s.appKey)
 	}
 	resp, err := s.http.Do(req)
@@ -474,6 +500,20 @@ func (s *Service) fetchOneFeed(feedURL string) (*Feed, error) {
 	if err := feed.Validate(); err != nil {
 		return nil, err
 	}
+	if s.platform != "" && (feed.Available == nil || *feed.Available) {
+		artifact, _ := url.Parse(feed.packageURL())
+		want := ".apk"
+		if s.platform == "windows" {
+			want = ".exe"
+		}
+		if err := feed.verifyManifest(); err != nil {
+			return nil, err
+		}
+		if !releaseHost(artifact) || !strings.HasSuffix(strings.ToLower(artifact.Path), want) ||
+			feed.Size <= 0 || feed.Size > 512<<20 {
+			return nil, fmt.Errorf("%w: invalid package for %s", ErrFeedInvalid, s.platform)
+		}
+	}
 	return &feed, nil
 }
 
@@ -490,6 +530,8 @@ func (s *Service) fetchOneFeed(feedURL string) (*Feed, error) {
 // behind: the download goes to a .part file and is renamed only after
 // every check passes.
 func (s *Service) DownloadUpdate() (string, error) {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
 	info, err := s.CheckForUpdate()
 	if err != nil {
 		return "", err
@@ -507,8 +549,19 @@ func (s *Service) DownloadUpdate() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("updater: cannot create %s: %w", dir, err)
 	}
-	name := fmt.Sprintf("yszhp-%s-%s.apk", info.Version, runtime.GOARCH)
+	ext := ".apk"
+	if s.platform == "windows" {
+		ext = ".exe"
+	}
+	name := fmt.Sprintf("yszhp-%s-%s%s", info.Version, s.arch, ext)
 	final := filepath.Join(dir, name)
+	if VerifyFile(final, &info.Feed) == nil {
+		s.mu.Lock()
+		s.lastDownloaded = final
+		s.downloadedFeed = &info.Feed
+		s.mu.Unlock()
+		return final, nil
+	}
 	part := final + ".part"
 	if err := s.downloadFile(info, part); err != nil {
 		os.Remove(part)
@@ -524,6 +577,7 @@ func (s *Service) DownloadUpdate() (string, error) {
 	}
 	s.mu.Lock()
 	s.lastDownloaded = final
+	s.downloadedFeed = &info.Feed
 	s.mu.Unlock()
 	return final, nil
 }
@@ -533,11 +587,17 @@ func (s *Service) DownloadUpdate() (string, error) {
 // install intent — the user still taps the APK in a file manager to
 // install it). The path must be a file DownloadUpdate returned.
 func (s *Service) ShareDownloadedAPK(path string) error {
-	if path == "" {
-		return fmt.Errorf("updater: no downloaded APK path given")
+	s.mu.Lock()
+	last, feed := s.lastDownloaded, s.downloadedFeed
+	s.mu.Unlock()
+	if path == "" || path != last || feed == nil {
+		return errors.New("updater: file was not downloaded and verified in this session")
 	}
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("updater: downloaded APK not found at %s: %w", path, err)
+	if err := VerifyFile(path, feed); err != nil {
+		return err
+	}
+	if s.platform == "windows" {
+		return mygo.Shell.OpenPath(filepath.Dir(path))
 	}
 	return mygo.Shell.OpenPath(path)
 }
@@ -560,20 +620,20 @@ func (s *Service) resolveDownloadDir() (string, error) {
 func (s *Service) downloadFile(info *UpdateInfo, dest string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.APKURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.packageURL(), nil)
 	if err != nil {
 		return err
 	}
-	if s.appKey != "" {
+	if s.appKey != "" && (s.platform == "" || req.URL.Hostname() != "lib.superterra.online") {
 		req.Header.Set("X-App-Key", s.appKey)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("GET %s: %w", info.APKURL, err)
+		return fmt.Errorf("GET %s: %w", info.packageURL(), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", info.APKURL, resp.Status)
+		return fmt.Errorf("GET %s: %s", info.packageURL(), resp.Status)
 	}
 	f, err := os.Create(dest)
 	if err != nil {

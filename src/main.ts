@@ -151,3 +151,7 @@ void ensureLoggedIn();
 if (isWebRuntime() && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("./sw.js").catch(() => undefined);
 }
+
+if (!isWebRuntime()) void import("./components/native-update").then(({ watchNativeUpdates }) => watchNativeUpdates());
+
+if (isWebRuntime()) void import("./services/web-update").then(({ watchWebUpdates }) => watchWebUpdates());

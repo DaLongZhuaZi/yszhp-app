@@ -1,12 +1,14 @@
 package updater
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -417,5 +419,76 @@ func TestVerifyFile(t *testing.T) {
 	noSig.Signature = ""
 	if err := VerifyFile(path, &noSig); err == nil {
 		t.Error("VerifyFile missing signature: want error, got nil")
+	}
+}
+
+type releaseTransport func(*http.Request) (*http.Response, error)
+
+func (f releaseTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestSignedReleaseChannels(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := PublicKey
+	PublicKey = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { PublicKey = original })
+	for _, spec := range []struct{ platform, arch, ext string }{
+		{"android", "arm64", ".apk"}, {"windows", "amd64", ".exe"},
+	} {
+		t.Run(spec.platform, func(t *testing.T) {
+			pkg := []byte("test package for " + spec.platform)
+			sum := sha256.Sum256(pkg)
+			feed := Feed{
+				Version: "0.0.13", VersionCode: 13, Size: int64(len(pkg)),
+				SHA256:    hex.EncodeToString(sum[:]),
+				Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, sum[:])),
+			}
+			packagePath := "/app-updates/" + spec.platform + "/test" + spec.ext
+			address := "https://lib.superterra.online:7443" + packagePath
+			if spec.platform == "windows" {
+				feed.InstallerURL = address
+			} else {
+				feed.APKURL = address
+			}
+			feed.ManifestSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, feed.ManifestPayload()))
+			client := &http.Client{Transport: releaseTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Hostname() != "lib.superterra.online" {
+					return &http.Response{StatusCode: 404, Body: http.NoBody, Header: make(http.Header)}, nil
+				}
+				if req.Header.Get("X-App-Key") != "" {
+					t.Fatal("unexpected App Key on public update host")
+				}
+				data := pkg
+				if req.URL.Path != packagePath {
+					data, _ = json.Marshal(feed)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), Header: make(http.Header)}, nil
+			})}
+			svc, err := NewService("0.0.12", WithPlatform(spec.platform, spec.arch), WithHTTPClient(client),
+				WithAppKey("fixture-key"), WithDownloadDir(t.TempDir()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, err := svc.DownloadUpdate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if filepath.Ext(path) != spec.ext {
+				t.Fatalf("unexpected package path %s", path)
+			}
+			want, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(want, pkg) {
+				t.Fatalf("saved package differs: %v", err)
+			}
+			feed.Version = "0.0.14"
+			if _, err := svc.CheckForUpdate(); err == nil {
+				t.Fatal("altered manifest was accepted")
+			}
+			if err := svc.ShareDownloadedAPK(filepath.Join(t.TempDir(), "other"+spec.ext)); err == nil {
+				t.Fatal("unverified path was accepted")
+			}
+		})
 	}
 }

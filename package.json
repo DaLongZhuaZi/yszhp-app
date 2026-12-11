@@ -10,7 +10,7 @@
     "generate": "mygo generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build && node scripts/copy-pdfjs-assets.mjs",
-    "build:web-app": "tsc --noEmit && vite build --config vite.web.config.ts && node scripts/copy-pdfjs-assets.mjs --out dist-web",
+    "build:web-app": "tsc --noEmit && vite build --config vite.web.config.ts && node scripts/copy-pdfjs-assets.mjs --out dist-web && node scripts/stamp-web-release.mjs dist-web",
     "test:web": "tsc -p tsconfig.webtest.json && rolldown src/web/harness.test.ts --format cjs --platform node --external node:test --external node:assert/strict -o .tmp-web-test/harness.test.cjs && node --test .tmp-web-test/harness.test.cjs",
     "typecheck": "tsc --noEmit"
   },

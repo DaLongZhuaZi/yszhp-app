@@ -93,6 +93,14 @@ export function replaceHash(hash: string): void {
 }
 
 const scrollByHash = new Map<string, number>();
+try {
+  const key = "yszhp:web-update-scroll";
+  const saved = JSON.parse(sessionStorage.getItem(key) || "null");
+  if (saved && typeof saved.hash === "string" && Number.isFinite(saved.y) && saved.y >= 0) {
+    scrollByHash.set(saved.hash || "#/catalog", saved.y);
+  }
+  sessionStorage.removeItem(key);
+} catch { /* Storage is optional. */ }
 const catalogPageByPath = new Map<string, number>();
 let lastMainHash = "#/catalog";
 let currentRouteHash = "";

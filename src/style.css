@@ -1066,3 +1066,26 @@ a:focus-visible {
 .project-document h2 { margin-top: 0; }
 .project-document p { line-height: 1.65; }
 .project-document li { margin: 6px 0; }
+
+.native-update-notice {
+  position: fixed;
+  inset-inline-end: 16px;
+  bottom: calc(var(--tab-h) + 12px);
+  width: min(360px, calc(100% - 32px));
+  z-index: 22;
+}
+.native-update-notice > div { display: flex; gap: 8px; justify-content: flex-end; margin-top: 9px; }
+
+.web-update-page {
+  max-width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--surface-radius);
+  background: var(--surface-tint), var(--card);
+  color: var(--fg);
+  padding: 26px;
+  text-align: center;
+}
+.web-update-page::backdrop { background: var(--bg); }
+.web-update-page h1 { margin: 0; font-size: clamp(20px, 4vw, 28px); }
+.web-update-page p { color: var(--muted); margin: 12px 0 18px; }

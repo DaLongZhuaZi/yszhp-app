@@ -184,7 +184,7 @@ func main() {
 	// mygo.App.Version() (mygo.config.ts); the versionCode is derived
 	// from it with mygo's own major*10000+minor*100+patch rule, which
 	// matches the explicitly pinned versionCode in the config.
-	if updaterSvc, uerr := updater.NewService(mygo.App.Version()); uerr != nil {
+	if updaterSvc, uerr := updater.NewService(mygo.App.Version(), updater.WithPlatform(runtime.GOOS, runtime.GOARCH)); uerr != nil {
 		log.Printf("updater: cannot create service (%v); update checks unavailable", uerr)
 	} else {
 		mygo.BindAs("Updater", updaterSvc)

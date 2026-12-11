@@ -1,3 +1,4 @@
+import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Settings page (M5, plan §5 settings_page, C-M19 key table).
 //
@@ -228,7 +229,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   // against the installed app (same keystore key = update allowed).
   const updateSec = createSection(
     "应用更新",
-    "从镜像 feed 检查新版本。下载前校验大小、SHA-256 与 Ed25519 签名，任一不通过都不留文件；安装需你手动点安装包确认。",
+    "检查新版本并下载经过校验的安装包。安装由你确认。",
   );
   const updateLine = document.createElement("p");
   updateLine.className = "settings-note";
@@ -248,7 +249,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   const updateShareBtn = document.createElement("button");
   updateShareBtn.type = "button";
   updateShareBtn.className = "option-btn";
-  updateShareBtn.textContent = "分享安装包";
+  updateShareBtn.textContent = "打开下载位置";
   updateShareBtn.disabled = true;
   const updateProgress = document.createElement("p");
   updateProgress.className = "settings-note";
@@ -261,7 +262,11 @@ export function renderSettingsPage(page: HTMLElement): () => void {
     updateShareBtn,
     updateProgress,
   );
-  el.appendChild(updateSec.section);
+  if (!isWebRuntime()) el.appendChild(updateSec.section);
+  if (!isWebRuntime() && new URLSearchParams(location.hash.split("?")[1]).get("update") === "1") {
+    requestAnimationFrame(() => updateSec.section.scrollIntoView({ block: "start" }));
+    queueMicrotask(() => void onCheckUpdate());
+  }
 
   let pendingUpdate: UpdateInfo | null = null;
   let downloadedApkPath = "";
@@ -275,7 +280,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
       if (st.downloadedPath) {
         downloadedApkPath = st.downloadedPath;
         updateShareBtn.disabled = false;
-        updateProgress.textContent = `已下载并校验通过：${st.downloadedPath}。用文件管理器打开该文件并点击安装；首次安装需在系统设置中允许安装未知应用。`;
+        updateProgress.textContent = `已下载并校验通过：${st.downloadedPath}。打开下载位置，从系统界面确认安装。`;
       }
     } catch {
       updateLine.textContent = "当前版本：未知（更新服务不可用）";
@@ -327,8 +332,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
       updateDownloadBtn.disabled = true;
       updateShareBtn.disabled = false;
       updateProgress.textContent =
-        `已下载并校验通过：${path}。用文件管理器打开该文件并点击安装；` +
-        "安装时系统会核对签名（与已装应用同一签名才能升级，签名不同会被拒绝）。";
+        `已下载并校验通过：${path}。从系统界面确认安装。`;
       showToast("更新包已下载并校验通过");
     } catch (e) {
       updateProgress.textContent =
