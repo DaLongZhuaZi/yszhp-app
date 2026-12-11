@@ -166,7 +166,8 @@ type Service struct {
 	OnCompleted func(*DownloadTask)
 
 	mu         sync.Mutex
-	schedMu    sync.Mutex // serializes schedule(): two concurrent calls must not pick the same queued task
+	fileLocks  [64]sync.Mutex // serialize writes for tasks sharing the same part path
+	schedMu    sync.Mutex     // serializes schedule(): two concurrent calls must not pick the same queued task
 	sem        chan struct{}
 	running    map[string]context.CancelFunc // taskID -> attempt cancel
 	cancelKind map[string]error              // taskID -> errPaused/errCanceled, set before canceling
@@ -853,6 +854,11 @@ func (s *Service) emitProgress(t *DownloadTask, force bool) bool {
 // Called on the same 250ms throttle as the event (persistProgress is
 // only invoked from the throttled path in transport).
 func (s *Service) persistProgress(t *DownloadTask) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancelKind[t.ID] != nil {
+		return
+	}
 	t.UpdatedAt = time.Now().UnixMilli()
 	if err := s.tasks.Update(context.Background(), t); err != nil {
 		log.Printf("mirror: persist progress %s: %v", t.ID, err)
@@ -865,12 +871,16 @@ func (s *Service) persistProgress(t *DownloadTask) {
 func (s *Service) registerAttempt(taskID string, ctx context.Context) (context.Context, context.CancelFunc, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
+	epoch := s.attemptEpoch[taskID]
 	s.running[taskID] = cancel
+	delete(s.cancelKind, taskID)
 	s.mu.Unlock()
 	return ctx, cancel, func() {
 		s.mu.Lock()
-		delete(s.running, taskID)
-		delete(s.cancelKind, taskID)
+		if s.attemptEpoch[taskID] == epoch {
+			delete(s.running, taskID)
+			delete(s.cancelKind, taskID)
+		}
 		s.mu.Unlock()
 	}
 }
