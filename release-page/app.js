@@ -218,14 +218,16 @@ function normalizeFromLocalMirror(payload) {
       changelog: r.changelog || "",
       commit: r.commit || "",
       githubReleaseUrl: r.githubReleaseUrl || `https://github.com/${REPO}/releases/tag/${r.tag}`,
-      assets: (Array.isArray(r.assets) ? r.assets : []).map((a) => ({
-        ...classifyAsset(a.name),
-        ...a,
-        mirrorUrl: a.localCached
-          ? `${resolveMirrorBase()}/files/${r.tag}/${encodeURIComponent(a.name)}`
-          : `${resolveProxyBase()}/${r.tag}/${encodeURIComponent(a.name)}`,
-        githubUrl: a.githubUrl || `https://github.com/${REPO}/releases/download/${r.tag}/${encodeURIComponent(a.name)}`,
-      })),
+      assets: (Array.isArray(r.assets) ? r.assets : [])
+        .map((a) => ({
+          ...classifyAsset(a.name),
+          ...a,
+          mirrorUrl: a.localCached
+            ? `${resolveMirrorBase()}/files/${r.tag}/${encodeURIComponent(a.name)}`
+            : `${resolveProxyBase()}/${r.tag}/${encodeURIComponent(a.name)}`,
+          githubUrl: a.githubUrl || `https://github.com/${REPO}/releases/download/${r.tag}/${encodeURIComponent(a.name)}`,
+        }))
+        .sort((a, b) => a.order - b.order),
     })),
     history,
   };
