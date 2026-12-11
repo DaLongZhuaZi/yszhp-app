@@ -373,7 +373,10 @@ func (s *Service) finishDownload(t *DownloadTask) error {
 	}
 	t.Status = StatusCompleted
 	t.UpdatedAt = time.Now().UnixMilli()
-	if err := s.tasks.Update(context.Background(), t); err != nil {
+	s.stateMu.Lock()
+	err := s.tasks.Update(context.Background(), t)
+	s.stateMu.Unlock()
+	if err != nil {
 		return fmt.Errorf("persist completed: %w", err)
 	}
 	s.emitProgress(t, true)
