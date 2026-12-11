@@ -958,3 +958,22 @@ a:focus-visible {
 .file-row .original-file { padding-inline: 8px; min-height: 34px; }
 .document-original { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .document-original p { margin: 0; }
+
+.ui-select {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+}
+.catalog-subject-select { display: none; }
+@media (max-width: 640px) {
+  .catalog-subject-select { display: block; width: 100%; }
+  .sidebar:not(.catalog-subject-error) > .sidebar-list { display: none; }
+}
+.search-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(112px, 28%); gap: 8px; align-items: center; }
+.search-controls .ui-select { width: 100%; }

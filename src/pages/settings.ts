@@ -93,6 +93,22 @@ function createOptionGroup<T extends string | number>(
   };
 }
 
+function createSelect<T extends string | number>(
+  label: string,
+  options: readonly OptionSpec<T>[],
+  onSelect: (value: T) => void,
+): { el: HTMLSelectElement; setActive: (value: T) => void } {
+  const el = document.createElement("select");
+  el.className = "ui-select";
+  el.setAttribute("aria-label", label);
+  for (const option of options) el.add(new Option(option.label, String(option.value)));
+  el.onchange = () => {
+    const option = options[el.selectedIndex];
+    if (option) onSelect(option.value);
+  };
+  return { el, setActive(value) { el.value = String(value); } };
+}
+
 function createSection(title: string, desc: string): {
   section: HTMLElement;
   body: HTMLElement;
@@ -148,11 +164,11 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   // ---- L2 cache limit ----
   const limitSec = createSection(
     "预览缓存上限",
-    `默认 ${limitLabel(DEFAULT_L2_LIMIT_MB)}。切换后立即生效；调小上限会立刻按最久未用清理预览缓存。` +
-      "伴生 PDF 预览等临时文件计入预览缓存（M5 起）；离线文件永不因此被清理。",
+    "空间不足时自动清理较久未用的预览。已保存的离线文件会保留。",
   );
   let limitMB = DEFAULT_L2_LIMIT_MB;
-  const limitGroup = createOptionGroup<number>(
+  const limitGroup = createSelect<number>(
+    "预览缓存上限",
     L2_LIMIT_OPTIONS_MB.map((mb) => ({ value: mb, label: limitLabel(mb) })),
     (mb) => void onLimit(mb),
   );
@@ -165,7 +181,7 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   // ---- Storage management (M5; sub-page, no tab) ----
   const storageSec = createSection(
     "存储管理",
-    "查看三层存储占用、清理预览缓存、管理下载队列。",
+    "查看空间占用，清理缓存或管理下载任务。",
   );
   const storageBtn = document.createElement("button");
   storageBtn.type = "button";
@@ -177,11 +193,12 @@ export function renderSettingsPage(page: HTMLElement): () => void {
 
   // ---- Mirror node ----
   const nodeSec = createSection(
-    "镜像节点",
-    "默认 dl。切换后新下载优先走所选节点，其余节点按 dl → h1 → us1 → sz1 顺序备用（h1 与 dl 同机；sz1 最慢、排最后）；进行中的下载不受影响。不展示节点实时健康状态。",
+    "下载节点",
+    "默认使用统一入口。切换只影响新下载。",
   );
   let node: MirrorNode = DEFAULT_MIRROR_NODE;
-  const nodeGroup = createOptionGroup<MirrorNode>(
+  const nodeGroup = createSelect<MirrorNode>(
+    "下载节点",
     [
       { value: "gateway", label: "统一入口（默认）" },
       { value: "dl", label: "dl（华为）" },

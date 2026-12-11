@@ -71,7 +71,11 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
   let totalPages = 0;
   let currentPage = 1;
-  let zoomMode: "width" | "page" = "width";
+  let zoomMode: "width" | "page" | "actual" = "width";
+  let rotation = 0;
+  const bookmarkKey = "yszhp:pdf-bookmark:" + remotePath;
+  let bookmark = 0;
+  try { bookmark = Number(localStorage.getItem(bookmarkKey)) || 0; } catch { /* optional storage */ }
   let zoomFactor = 1;
   let activeQuery = "";
   let firstPaintMs: number | null = null;
@@ -79,7 +83,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
 
   container.innerHTML = "";
   const root = document.createElement("div");
-  root.className = "search-page";
+  root.className = "search-page pdf-reader-page";
   container.appendChild(root);
 
   // ---- header ----
@@ -87,46 +91,78 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   header.className = "reader-heading surface";
   const backBtn = document.createElement("button");
   backBtn.type = "button";
-  backBtn.className = "link-btn";
-  backBtn.textContent = "‹ 返回";
+  backBtn.className = "reader-icon";
+  backBtn.textContent = "‹";
+  backBtn.title = "返回";
+  backBtn.setAttribute("aria-label", "返回");
   backBtn.addEventListener("click", () => navigate(getBackTarget("#/library")));
   const title = document.createElement("h1");
   title.textContent = baseName(remotePath);
   title.title = remotePath;
   header.append(backBtn, title);
-  if (isWebRuntime()) header.append(originalFileButton(originalPath, baseName(originalPath)));
+  if (isWebRuntime()) header.append(originalFileButton(originalPath, baseName(originalPath), undefined, true));
   root.appendChild(header);
 
   // ---- toolbar ----
   const toolbar = document.createElement("div");
   toolbar.className = "reader-toolbar surface";
-  const mkBtn = (label: string): HTMLButtonElement => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn";
-    b.style.cssText = "padding:4px 10px;";
-    b.textContent = label;
-    toolbar.appendChild(b);
-    return b;
+  toolbar.setAttribute("role", "group");
+  toolbar.setAttribute("aria-label", "PDF 阅读操作");
+  const group = () => {
+    const el = document.createElement("div");
+    el.className = "reader-control-group";
+    toolbar.appendChild(el);
+    return el;
   };
-  const prevBtn = mkBtn("上一页");
-  const nextBtn = mkBtn("下一页");
+  const icon = (parent: HTMLElement, glyph: string, label: string) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "reader-icon";
+    button.textContent = glyph;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    parent.appendChild(button);
+    return button;
+  };
+  const controls = group();
+  const prevBtn = icon(controls, "‹", "上一页");
   const pageInput = document.createElement("input");
   pageInput.type = "number";
   pageInput.min = "1";
   pageInput.value = "1";
-  pageInput.style.cssText = "width:56px;padding:4px 6px;";
+  pageInput.className = "reader-page-number";
   pageInput.setAttribute("aria-label", "页码");
   const pageTotal = document.createElement("span");
-  pageTotal.className = "muted";
+  pageTotal.className = "muted reader-page-total";
   pageTotal.textContent = "/ 0";
-  toolbar.append(pageInput, pageTotal);
-  const fitWidthBtn = mkBtn("适合宽度");
-  const zoomOutBtn = mkBtn("−");
-  const zoomInBtn = mkBtn("+");
-  const fitPageBtn = mkBtn("适合页面");
-  const outlineBtn = mkBtn("大纲");
-  const searchToggleBtn = mkBtn("搜索");
+  controls.append(pageInput, pageTotal);
+  const nextBtn = icon(controls, "›", "下一页");
+
+  const zoom = group();
+  const zoomOutBtn = icon(zoom, "−", "缩小");
+  const zoomSelect = document.createElement("select");
+  zoomSelect.className = "reader-select";
+  zoomSelect.setAttribute("aria-label", "显示比例");
+  for (const [value, label] of [["width", "适合宽度"], ["page", "适合整页"], ["1", "100%"], ["1.5", "150%"], ["2", "200%"]]) {
+    zoomSelect.add(new Option(label, value));
+  }
+  zoom.appendChild(zoomSelect);
+  const zoomInBtn = icon(zoom, "+", "放大");
+  const tools = group();
+  const outlineBtn = icon(tools, "☷", "目录大纲");
+  const searchToggleBtn = icon(tools, "⌕", "搜索 PDF");
+  outlineBtn.setAttribute("aria-expanded", "false");
+  searchToggleBtn.setAttribute("aria-expanded", "false");
+  const rotationBtn = icon(tools, "↻", "顺时针旋转");
+  const fullBtn = icon(tools, "⛶", "切换全屏");
+  fullBtn.hidden = !document.fullscreenEnabled;
+  const more = document.createElement("select");
+  more.className = "reader-select reader-more";
+  more.setAttribute("aria-label", "更多阅读操作");
+  for (const [value, label] of [["", "⋯"], ["first", "跳到首页"], ["last", "跳到末页"], ["mark", "记住这一页"], ["saved", "跳到书签"], ["clear", "清除书签"]]) {
+    more.add(new Option(label, value));
+  }
+  tools.appendChild(more);
   root.appendChild(toolbar);
 
   // ---- status line ----
@@ -145,7 +181,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   searchInput.setAttribute("aria-label", "页内搜索");
   searchInput.type = "search";
   searchInput.placeholder = "在全文中搜索…";
-  searchInput.style.cssText = "flex:1;padding:6px 8px;";
+  searchInput.className = "ui-input reader-search-input";
   const searchBtn = document.createElement("button");
   searchBtn.type = "button";
   searchBtn.className = "btn";
@@ -282,12 +318,13 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     textLayer = null;
     cleanupRenderedPage(page);
     renderedState.page = page;
-    const base = page.getViewport({ scale: 1 });
+    const angle = (page.rotate + rotation) % 360;
+    const base = page.getViewport({ scale: 1, rotation: angle });
     const wrapW = Math.max(200, viewer.clientWidth - 4);
     const wrapH = Math.max(200, viewer.clientHeight - 4);
-    const fitScale = zoomMode === "width" ? wrapW / base.width : Math.min(wrapW / base.width, wrapH / base.height);
+    const fitScale = zoomMode === "actual" ? 1 : zoomMode === "width" ? wrapW / base.width : Math.min(wrapW / base.width, wrapH / base.height);
     const scale = fitScale * zoomFactor;
-    const viewport = page.getViewport({ scale });
+    const viewport = page.getViewport({ scale, rotation: angle });
     // Keep backing-store dimensions within common mobile WebView limits.
     const dpr = Math.min(window.devicePixelRatio || 1, 4096 / viewport.width,
       4096 / viewport.height, Math.sqrt(12_000_000 / (viewport.width * viewport.height)));
@@ -354,6 +391,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   const goTo = (pageNum: number): void => {
     const target = clampPage(pageNum, totalPages);
     if (totalPages === 0) return;
+    if (currentPage !== target) viewer.scrollTo({ top: 0 });
     currentPage = target;
     pageInput.value = String(target);
     prevBtn.disabled = target <= 1;
@@ -367,36 +405,85 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   pageInput.addEventListener("change", () => {
     goTo(Number.parseInt(pageInput.value, 10));
   });
-  fitWidthBtn.addEventListener("click", () => {
-    zoomMode = "width";
-    zoomFactor = 1;
+  zoomSelect.addEventListener("change", () => {
+    const value = zoomSelect.value;
+    zoomMode = value === "width" || value === "page" ? value : "actual";
+    zoomFactor = zoomMode === "actual" ? Number(value) : 1;
     paintPage(currentPage);
   });
-  fitPageBtn.addEventListener("click", () => {
-    zoomMode = "page";
-    zoomFactor = 1;
-    paintPage(currentPage);
-  });
+  const updateZoomLabel = () => {
+    let custom = zoomSelect.querySelector<HTMLOptionElement>('option[value="custom"]');
+    if (!custom) {
+      custom = new Option("", "custom");
+      custom.disabled = true;
+      zoomSelect.add(custom);
+    }
+    custom.textContent = zoomMode === "actual"
+      ? `${Math.round(zoomFactor * 100)}%`
+      : `${zoomMode === "width" ? "宽度" : "整页"} ×${zoomFactor.toFixed(2)}`;
+    zoomSelect.value = "custom";
+  };
   zoomInBtn.addEventListener("click", () => {
     zoomFactor = Math.min(8, zoomFactor * 1.25);
+    updateZoomLabel();
     paintPage(currentPage);
   });
   zoomOutBtn.addEventListener("click", () => {
     zoomFactor = Math.max(0.25, zoomFactor / 1.25);
+    updateZoomLabel();
     paintPage(currentPage);
   });
   outlineBtn.addEventListener("click", () => {
-    outlineAside.style.display = outlineAside.style.display === "none" ? "" : "none";
+    const show = outlineAside.style.display === "none";
+    outlineAside.style.display = show ? "" : "none";
+    outlineBtn.setAttribute("aria-expanded", String(show));
   });
   searchToggleBtn.addEventListener("click", () => {
     const show = searchPanel.style.display === "none";
     searchPanel.style.display = show ? "" : "none";
+    searchToggleBtn.setAttribute("aria-expanded", String(show));
     if (show) searchInput.focus();
     else {
       activeQuery = "";
       paintPage(currentPage);
     }
   });
+
+  rotationBtn.onclick = () => { rotation = (rotation + 90) % 360; paintPage(currentPage); };
+  fullBtn.onclick = () => {
+    const action = document.fullscreenElement === root ? document.exitFullscreen() : root.requestFullscreen();
+    void action.catch(() => showToast("此浏览器暂时无法进入全屏。"));
+  };
+  more.onchange = () => {
+    const action = more.value;
+    more.value = "";
+    if (action === "first") goTo(1);
+    if (action === "last") goTo(totalPages);
+    if (action === "saved") {
+      if (bookmark) goTo(bookmark);
+      else showToast("还没有书签。");
+    }
+    if (action === "mark" || action === "clear") {
+      bookmark = action === "mark" ? currentPage : 0;
+      try {
+        if (bookmark) localStorage.setItem(bookmarkKey, String(bookmark));
+        else localStorage.removeItem(bookmarkKey);
+      } catch { /* book remains available in this view */ }
+      showToast(bookmark ? `已记住第 ${bookmark} 页` : "已清除书签");
+    }
+  };
+  const keyboard = (event: KeyboardEvent) => {
+    if (!doc || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        (event.target instanceof Element && event.target.closest("input,select,textarea,button,[contenteditable]"))) return;
+    if (event.key === "ArrowLeft") goTo(currentPage - 1);
+    else if (event.key === "ArrowRight") goTo(currentPage + 1);
+    else if (event.key === "Home") goTo(1);
+    else if (event.key === "End") goTo(totalPages);
+    else if (event.key.toLowerCase() === "f") searchToggleBtn.click();
+    else return;
+    event.preventDefault();
+  };
+  document.addEventListener("keydown", keyboard);
 
   // ---- outline ----
   const jumpToDest = async (dest: string | Array<unknown> | null): Promise<void> => {
@@ -693,6 +780,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     if (!alive) return;
     totalPages = doc.numPages;
     pageTotal.textContent = `/ ${totalPages}`;
+    pageInput.max = String(totalPages);
     main.style.display = "";
     toolbar.style.display = "";
     stateArea.innerHTML = "";
@@ -722,6 +810,8 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
 
   return () => {
     alive = false;
+    document.removeEventListener("keydown", keyboard);
+    if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => undefined);
     searchSeq++;
     seq++;
     flushSave();

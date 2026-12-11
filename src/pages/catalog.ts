@@ -166,12 +166,23 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   sidebar.appendChild(sideTitle);
   const sideList = document.createElement("div");
   sideList.className = "sidebar-list";
-  sidebar.appendChild(sideList);
+  const subjectMenu = document.createElement("select");
+  subjectMenu.className = "ui-select catalog-subject-select";
+  subjectMenu.setAttribute("aria-label", "选择学科");
+  subjectMenu.disabled = true;
+  subjectMenu.add(new Option("正在加载学科…", ""));
+  subjectMenu.onchange = () => navigate(catalogUrl(subjectMenu.value ? childPath("/", subjectMenu.value) : "/"));
+  sidebar.append(subjectMenu, sideList);
   layout.appendChild(sidebar);
 
   const activeSubject = segments(path)[0] ?? "";
   const renderSidebar = (dirs: FsItem[]) => {
     sideList.innerHTML = "";
+    subjectMenu.replaceChildren(new Option("全部学科", ""));
+    for (const d of dirs) subjectMenu.add(new Option(d.name, d.name));
+    subjectMenu.value = activeSubject;
+    subjectMenu.disabled = dirs.length === 0;
+    sidebar.classList.remove("catalog-subject-error");
     for (const d of dirs) {
       const b = document.createElement("button");
       b.type = "button";
@@ -197,7 +208,8 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
       const b = document.createElement("button");
       b.type = "button";
       b.className = "btn sidebar-retry";
-      b.textContent = "侧栏加载失败，重试";
+      b.textContent = "重试加载学科";
+      sidebar.classList.add("catalog-subject-error");
       b.addEventListener("click", () => {
         rootLoad = null;
         loadRootDirs()

@@ -11,7 +11,7 @@ import { pageHeader } from "../components/page-header";
 // Search history (20 entries, key `search_history`, FIFO, latest first)
 // lives in the Preferences plugin through the System binding (Go-side
 // only, M0.5 verified); see internal/system/preferences.go.
-import { Search, System, type SearchResultItem } from "../platform/bridge";
+import { Catalog, Search, System, type SearchResultItem } from "../platform/bridge";
 import { catalogUrl, navigate, officeUrl, pdfUrl, replaceHash, restoreRouteScroll, searchUrl } from "../router";
 import { isOfficeDocument } from "../services/office-type";
 import { createFileRow, formatSize } from "../components/file-row";
@@ -131,7 +131,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
       el.className = "centered-state";
       const p = document.createElement("p");
       p.className = "muted";
-      p.textContent = "没有找到相关结果";
+      p.textContent = "没有找到相关资料。试试更短的关键词。";
       el.appendChild(p);
       results.appendChild(el);
       return;
@@ -183,19 +183,20 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
     results.appendChild(el);
   };
 
+  let subject = "";
   const doSearch = async (q: string) => {
     const query = q.trim();
+    const mySeq = ++seq;
     historyWrap.innerHTML = "";
     if (query === "") {
       results.innerHTML = "";
       await renderHistory();
       return;
     }
-    const mySeq = ++seq;
     skeleton(results);
     try {
       // Local index only (M2): no remote fallback exists any more.
-      const local = await Search.searchLocal(query, "", false, 100);
+      const local = await Search.searchLocal(query, subject, false, 100);
       if (!alive || mySeq !== seq) return;
       renderItems(local);
       restoreRouteScroll();
@@ -207,18 +208,40 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
   };
 
   const box = createSearchBox({
-    placeholder: "搜索文件、学科…",
+    placeholder: "输入文件名或关键词…",
     initialValue: initialQ,
     onSearch: (q) => {
       replaceHash(searchUrl(q));
       void doSearch(q);
     },
   });
-  page.appendChild(box.element);
+  const subjectMenu = document.createElement("select");
+  subjectMenu.className = "ui-select";
+  subjectMenu.setAttribute("aria-label", "搜索范围");
+  subjectMenu.add(new Option("全部学科", ""));
+  subjectMenu.disabled = true;
+  subjectMenu.onchange = () => {
+    subject = subjectMenu.value;
+    void doSearch(box.element.querySelector("input")?.value ?? "");
+  };
+  void Catalog.listDirectory("/", 1, 0).then(({ items }) => {
+    if (!alive) return;
+    for (const item of items) {
+      if (item.isDir) subjectMenu.add(new Option(item.name, item.name));
+    }
+    subjectMenu.disabled = subjectMenu.options.length < 2;
+    // An initial search may have run before the local index was ready.
+    const currentQuery = box.element.querySelector("input")?.value ?? "";
+    if (initialQ && currentQuery.trim() === initialQ.trim() && !subject) void doSearch(currentQuery);
+  }).catch(() => undefined);
+  const controls = document.createElement("div");
+  controls.className = "search-controls";
+  controls.append(box.element, subjectMenu);
+  page.appendChild(controls);
 
   const hint = document.createElement("p");
   hint.className = "muted search-hint";
-  hint.textContent = "本地索引搜索";
+  hint.textContent = "找不到资料时，可换个关键词或刷新目录。";
   page.appendChild(hint);
 
   page.appendChild(historyWrap);
