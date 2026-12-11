@@ -15,6 +15,7 @@ on:
   push:
     branches: [codex/client-updates, codex/native-parity, main, mygo-app, feat/client-alignment, codex/web-directory-index]
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   windows:

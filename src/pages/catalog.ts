@@ -1,3 +1,4 @@
+import { isWebRuntime } from "../platform/bridge";
 import { continuePanel } from "../components/continue-panel";
 import { originalFileButton } from "../components/original-file";
 import { pageHeader } from "../components/page-header";
@@ -256,7 +257,16 @@ export function renderCatalogPage(container: HTMLElement, path: string): () => v
   list.className = "file-list";
   main.appendChild(list);
   layout.appendChild(main);
-  container.append(pageHeader("资料目录"));
+  const heading = pageHeader("资料目录");
+  if (isWebRuntime() && path === "/") {
+    const releasePage = document.createElement("a");
+    releasePage.className = "link-btn";
+    releasePage.href = "#/releases";
+    releasePage.textContent = "下载客户端";
+    heading.classList.add("section-heading");
+    heading.append(releasePage);
+  }
+  container.append(heading);
   if (path === "/") container.append(continuePanel());
   container.append(layout);
 

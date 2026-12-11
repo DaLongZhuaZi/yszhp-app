@@ -217,7 +217,12 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   aboutButton.className = "option-btn";
   aboutButton.textContent = "查看项目说明";
   aboutButton.onclick = () => navigate("#/about");
-  about.body.append(aboutButton);
+  const releases = document.createElement("button");
+  releases.type = "button";
+  releases.className = "option-btn";
+  releases.textContent = "客户端下载与更新记录";
+  releases.onclick = () => navigate("#/releases");
+  about.body.append(aboutButton, releases);
   el.append(about.section);
 
   // ---- App update (M6c) ----

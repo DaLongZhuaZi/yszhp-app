@@ -125,6 +125,8 @@ function render(route: Route): void {
     void loadPage(id, route, () => import("./pages/login").then(({ renderLoginPage }) => () => renderLoginPage(page)));
   } else if (route.name === "settings") {
     void loadPage(id, route, () => import("./pages/settings").then(({ renderSettingsPage }) => () => renderSettingsPage(page)));
+  } else if (route.name === "releases") {
+    void loadPage(id, route, () => import("./pages/releases").then(({ renderReleasesPage }) => () => renderReleasesPage(page)));
   } else if (route.name === "about") {
     void loadPage(id, route, () => import("./pages/about").then(({ renderAboutPage }) => () => renderAboutPage(page, route.doc)));
   } else if (route.name === "storage") {
