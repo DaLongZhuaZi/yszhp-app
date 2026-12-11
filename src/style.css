@@ -1059,3 +1059,6 @@ a:focus-visible {
   .search-result-actions { grid-column: 2; }
   .search-result-actions .option-btn, .search-title-expand { min-height: 44px; }
 }
+
+.upload-sign-in { max-width: 460px; }
+.upload-sign-in p { margin: 0 0 12px; color: var(--muted); }

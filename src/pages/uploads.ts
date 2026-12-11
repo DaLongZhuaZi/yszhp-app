@@ -38,7 +38,76 @@ function parseRateLimitSeconds(err: unknown): number {
   return 15;
 }
 
+function isSessionError(error: unknown): boolean {
+  return /\b401\b|unauthorized|登录.*(?:失效|过期)/i.test(error instanceof Error ? error.message : String(error));
+}
+
 export function renderUploadsPage(container: HTMLElement): () => void {
+  let alive = true;
+  let revision = 0;
+  let disposeUpload: (() => void) | undefined;
+
+  const showGate = (message: string, action?: { label: string; run: () => void }) => {
+    disposeUpload?.();
+    disposeUpload = undefined;
+    const page = document.createElement("div");
+    page.className = "search-page";
+    const card = document.createElement("section");
+    card.className = "surface upload-sign-in";
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    status.textContent = message;
+    card.append(status);
+    if (action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn";
+      button.textContent = action.label;
+      button.onclick = action.run;
+      card.append(button);
+    }
+    page.append(pageHeader("上传与贡献"), card);
+    container.replaceChildren(page);
+  };
+
+  const checkSession = async (): Promise<void> => {
+    if (!alive) return;
+    const current = ++revision;
+    if (!disposeUpload) showGate("正在检查登录状态…");
+    try {
+      const session = await Harness.getSession();
+      if (!alive || current !== revision) return;
+      if (session.mode === "authenticated") {
+        disposeUpload ??= renderAuthenticatedUploads(container, () => {
+          showGate("正在检查登录状态…");
+          void checkSession();
+        });
+      } else if (session.mode === "guest") {
+        showGate("登录后即可上传资料，并查看审核进度。", {
+          label: "登录",
+          run: () => { void showLoginDialog("登录后即可上传资料。").then(checkSession); },
+        });
+      } else {
+        showGate("暂时无法确认登录状态，请稍后重试。", {
+          label: "重试",
+          run: () => void checkSession(),
+        });
+      }
+    } catch {
+      if (alive && current === revision) {
+        showGate("暂时无法检查登录状态，请重试。", { label: "重试", run: () => void checkSession() });
+      }
+    }
+  };
+
+  void checkSession();
+  return () => {
+    alive = false;
+    disposeUpload?.();
+  };
+}
+
+function renderAuthenticatedUploads(container: HTMLElement, onSessionLost: () => void): () => void {
   let alive = true;
   let pageNum = 1;
   container.innerHTML = "";
@@ -259,16 +328,7 @@ export function renderUploadsPage(container: HTMLElement): () => void {
       const session = await Harness.getSession();
       if (!alive) return;
       if (session.mode !== "authenticated") {
-        listEl.innerHTML = "";
-        const p = document.createElement("p");
-        p.className = "muted";
-        p.textContent = "请先登录后查看我的上传与提交新资料。";
-        const loginBtn = document.createElement("button");
-        loginBtn.type = "button";
-        loginBtn.className = "btn";
-        loginBtn.textContent = "前往登录";
-        loginBtn.addEventListener("click", () => navigate("#/login"));
-        listEl.append(p, loginBtn);
+        onSessionLost();
         return;
       }
       const res = await Harness.getMyUploads(pageNum, 20);
@@ -276,22 +336,30 @@ export function renderUploadsPage(container: HTMLElement): () => void {
       renderMineRows(res?.items ?? [], res?.total ?? 0);
     } catch (e: unknown) {
       if (!alive) return;
-      listEl.innerHTML = `<p class="muted">加载失败：${e instanceof Error ? e.message : "未知错误"}</p>`;
+      if (isSessionError(e)) {
+        onSessionLost();
+        return;
+      }
+      const message = document.createElement("p");
+      message.className = "muted";
+      message.textContent = `加载失败：${e instanceof Error ? e.message : "未知错误"}`;
+      listEl.replaceChildren(message);
     }
   };
 
   uploadBtn.addEventListener("click", () => {
     void (async () => {
-      const session = await Harness.getSession();
-      if (session.mode !== "authenticated") {
-        await showLoginDialog("上传资料需要先登录账号。");
+      const session = await Harness.getSession().catch(() => undefined);
+      if (!alive) return;
+      if (session?.mode !== "authenticated") {
+        onSessionLost();
         return;
       }
       const target: File | string | null = isWebRuntime()
         ? selectedWebFile
         : (pathInput?.value.trim() || null);
       if (!target) {
-        showToast(isWebRuntime() ? "请先选择要上传的文件" : "请先选择要上传的文件");
+        showToast("请先选择要上传的文件");
         return;
       }
       uploadBtn.disabled = true;
@@ -329,6 +397,7 @@ export function renderUploadsPage(container: HTMLElement): () => void {
         await loadMine();
       } catch (e: unknown) {
         if (!alive) return;
+        if (isSessionError(e)) { onSessionLost(); return; }
         const msg = e instanceof Error ? e.message : "上传失败";
         progressText.textContent = `上传失败：${msg}`;
         const waitSec = parseRateLimitSeconds(e);

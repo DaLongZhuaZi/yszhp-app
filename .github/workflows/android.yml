@@ -169,7 +169,7 @@ jobs:
           path = sys.argv[1]
           with open("mygo.config.ts") as f:
               text = f.read()
-          anchor = "    versionCode: 11,\n"
+          anchor = "    versionCode: 12,\n"
           inject = anchor + f'    keystore: "{path}",\n    keyAlias: "yszhp-throwaway",\n'
           assert text.count(anchor) == 1, "mygo.config.ts: versionCode anchor not found exactly once"
           with open("mygo.config.ts", "w") as f:
