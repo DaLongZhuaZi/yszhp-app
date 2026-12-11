@@ -1,5 +1,5 @@
 /**
- * 云上杂货铺 · 客户端发布页逻辑（零外部依赖）
+ * 云上资料库 · 客户端发布页逻辑（零外部依赖）
  * 数据优先级：
  * 1. 同源本地镜像聚合清单：/releases/data/releases.json
  * 2. 同源 Nginx 缓存代理的 GitHub API：/release-api/releases.json
@@ -213,7 +213,7 @@ function normalizeFromLocalMirror(payload) {
       tag: r.tag,
       version: r.version || String(r.tag || "").replace(/^v/, ""),
       versionCode: r.versionCode || null,
-      name: r.name || `云上杂货铺 ${r.tag}`,
+      name: r.name || `云上资料库 ${r.tag}`,
       publishedAt: r.publishedAt || r.releaseDate || "",
       changelog: r.changelog || "",
       commit: r.commit || "",
@@ -259,7 +259,7 @@ function normalizeFromGithubApi(items) {
         tag,
         version: tag.slice(1),
         versionCode: null,
-        name: r.name || `云上杂货铺 ${tag}`,
+        name: r.name || `云上资料库 ${tag}`,
         publishedAt: r.published_at || "",
         changelog: r.body || "",
         commit: "",

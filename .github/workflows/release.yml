@@ -321,7 +321,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
           DRAFT: ${{ inputs.draft }}
         run: |
-          TITLE="云上杂货铺 ${TAG}"
+          TITLE="云上资料库 ${TAG}"
           EXTRA_FLAGS=()
           if [ "$PRERELEASE" = "true" ]; then
             EXTRA_FLAGS+=("--prerelease")

@@ -1,6 +1,6 @@
 # 更新日志（Changelog）
 
-本文件记录 **云上杂货铺（yszhp）** 多端客户端（Android / Windows / Web）的发布版本与主要变更。版本号遵循语义化版本（SemVer），Android `versionCode` 随每次发版严格递增。
+本文件记录 **云上资料库（yszhp）** 多端客户端（Android / Windows / Web）的发布版本与主要变更。版本号遵循语义化版本（SemVer），Android `versionCode` 随每次发版严格递增。
 
 ## [0.0.10] - 2026-12-11
 

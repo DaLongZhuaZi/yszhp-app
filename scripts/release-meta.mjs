@@ -260,7 +260,7 @@ export function buildReleaseNotes({
     .join("\n");
 
   return [
-    `## 云上杂货铺 \`${tag}\` 正式发行`,
+    `## 云上资料库 \`${tag}\` 正式发行`,
     "",
     "| 项目 | 值 |",
     "| :--- | :--- |",
@@ -404,7 +404,7 @@ function runManifest(opts) {
 
   const manifest = {
     schemaVersion: 1,
-    appName: "云上杂货铺",
+    appName: "云上资料库",
     identifier: "com.dalongzhuazi.yszhp",
     repo,
     tag,

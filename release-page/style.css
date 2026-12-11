@@ -1,4 +1,4 @@
-/* 云上杂货铺 · 客户端发布页样式（对齐 src/style.css 视觉令牌） */
+/* 云上资料库 · 客户端发布页样式（对齐 src/style.css 视觉令牌） */
 :root {
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -270,6 +270,8 @@ a {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge-accent {
