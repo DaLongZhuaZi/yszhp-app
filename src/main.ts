@@ -72,7 +72,7 @@ function setActiveTab(route: Route): void {
             ? "uploads"
             : route.name === "library"
               ? "library"
-              : route.name === "settings" || route.name === "storage"
+              : route.name === "settings" || route.name === "storage" || route.name === "about"
                 ? "settings"
                 : "";
   for (const tab of tabButtons) {
@@ -125,6 +125,8 @@ function render(route: Route): void {
     void loadPage(id, route, () => import("./pages/login").then(({ renderLoginPage }) => () => renderLoginPage(page)));
   } else if (route.name === "settings") {
     void loadPage(id, route, () => import("./pages/settings").then(({ renderSettingsPage }) => () => renderSettingsPage(page)));
+  } else if (route.name === "about") {
+    void loadPage(id, route, () => import("./pages/about").then(({ renderAboutPage }) => () => renderAboutPage(page, route.doc)));
   } else if (route.name === "storage") {
     void loadPage(id, route, () => import("./pages/storage").then(({ renderStoragePage }) => () => renderStoragePage(page)));
   } else if (route.name === "pdf") {

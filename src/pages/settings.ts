@@ -210,6 +210,15 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   nodeSec.body.appendChild(nodeGroup.el);
   el.appendChild(nodeSec.section);
 
+  const about = createSection("关于与协议", "查看使用协议、隐私说明、资料版权和第三方许可。");
+  const aboutButton = document.createElement("button");
+  aboutButton.type = "button";
+  aboutButton.className = "option-btn";
+  aboutButton.textContent = "查看项目说明";
+  aboutButton.onclick = () => navigate("#/about");
+  about.body.append(aboutButton);
+  el.append(about.section);
+
   // ---- App update (M6c) ----
   // Check + download + verify only. mygo v0.10.0 has no API that fires
   // the Android package installer, so installation is a user-confirmed

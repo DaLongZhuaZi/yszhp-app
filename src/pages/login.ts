@@ -188,7 +188,13 @@ export function renderLoginPage(container: HTMLElement, onSignedIn?: () => void)
         link("创建账号", () => go("register"));
         link("忘记密码", () => go("forgot"));
         link("验证邮箱", () => go("verify"));
-      } else link("已有账号？返回登录", () => go("login"));
+      } else {
+        link("已有账号？返回登录", () => go("login"));
+        if (!onSignedIn) {
+          link("使用协议", () => navigate("#/about?doc=terms"));
+          link("隐私说明", () => navigate("#/about?doc=privacy"));
+        }
+      }
       return;
     }
 

@@ -1062,3 +1062,7 @@ a:focus-visible {
 
 .upload-sign-in { max-width: 460px; }
 .upload-sign-in p { margin: 0 0 12px; color: var(--muted); }
+.project-document { max-width: 760px; }
+.project-document h2 { margin-top: 0; }
+.project-document p { line-height: 1.65; }
+.project-document li { margin: 6px 0; }

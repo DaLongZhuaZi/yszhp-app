@@ -18,6 +18,7 @@ export type Route =
   | { name: "login" }
   | { name: "settings" }
   | { name: "storage" }
+  | { name: "about"; doc: string }
   | { name: "pdf"; remote: string; original?: string; auto?: boolean }
   | { name: "office"; remote: string };
 
@@ -43,6 +44,7 @@ export function parseHash(hash: string): Route {
   if (pathPart === "/settings") {
     return { name: "settings" };
   }
+  if (pathPart === "/about") return { name: "about", doc: params.get("doc") ?? "terms" };
   if (pathPart === "/storage") {
     return { name: "storage" };
   }

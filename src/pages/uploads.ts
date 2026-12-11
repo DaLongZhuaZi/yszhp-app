@@ -39,7 +39,7 @@ function parseRateLimitSeconds(err: unknown): number {
 }
 
 function isSessionError(error: unknown): boolean {
-  return /\b401\b|unauthorized|登录.*(?:失效|过期)/i.test(error instanceof Error ? error.message : String(error));
+  return /\b401\b|unauthorized|重新登录|登录.*(?:失效|过期)/i.test(error instanceof Error ? error.message : String(error));
 }
 
 export function renderUploadsPage(container: HTMLElement): () => void {
@@ -70,6 +70,13 @@ export function renderUploadsPage(container: HTMLElement): () => void {
     container.replaceChildren(page);
   };
 
+  const promptLogin = (message = "登录后即可上传资料，并查看审核进度。") => {
+    showGate(message, {
+      label: "登录",
+      run: () => { void showLoginDialog("登录后即可上传资料。").then(checkSession); },
+    });
+  };
+
   const checkSession = async (): Promise<void> => {
     if (!alive) return;
     const current = ++revision;
@@ -78,15 +85,9 @@ export function renderUploadsPage(container: HTMLElement): () => void {
       const session = await Harness.getSession();
       if (!alive || current !== revision) return;
       if (session.mode === "authenticated") {
-        disposeUpload ??= renderAuthenticatedUploads(container, () => {
-          showGate("正在检查登录状态…");
-          void checkSession();
-        });
+        disposeUpload ??= renderAuthenticatedUploads(container, () => promptLogin("登录已失效，请重新登录后继续。"));
       } else if (session.mode === "guest") {
-        showGate("登录后即可上传资料，并查看审核进度。", {
-          label: "登录",
-          run: () => { void showLoginDialog("登录后即可上传资料。").then(checkSession); },
-        });
+        promptLogin();
       } else {
         showGate("暂时无法确认登录状态，请稍后重试。", {
           label: "重试",
