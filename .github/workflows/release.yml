@@ -1,0 +1,347 @@
+name: Release (Android, Windows, Web)
+
+# 通过推送版本 tag（如 v0.0.10）或在 GitHub Actions 手动触发正式发布。
+# - Android 使用正式 keystore（Secrets: MYGO_ANDROID_KEYSTORE_BASE64 等）签名并校验指纹
+# - Windows 构建 amd64 可执行文件与便携压缩包（若 runner 含 makensis 则同步附带安装器）
+# - Web 构建独立静态发行包，并汇总生成 SHA256SUMS.txt、release-manifest.json 与中文 Release Notes
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "目标版本 Tag（例如 v0.0.10；留空则自动读取 mygo.config.ts 的 v<version>）"
+        required: false
+        default: ""
+      prerelease:
+        description: "是否标记为预发布（Pre-release）"
+        type: boolean
+        required: false
+        default: false
+      draft:
+        description: "是否保存为草稿（Draft）"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_ANDROID_CERT_SHA256: "96df8e5941254c8652c4fd1a5e0c7a32eedd4938962690fdddaf2ddb65546d4c"
+
+jobs:
+  preflight:
+    name: 版本与更新日志校验
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run release metadata tests
+        run: node --test scripts/test-release-meta.mjs
+      - name: Validate tag, mygo.config.ts and CHANGELOG.md
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TARGET_TAG="$INPUT_TAG"
+          if [ "$EVENT_NAME" = "push" ]; then
+            TARGET_TAG="$REF_NAME"
+          fi
+          node scripts/release-meta.mjs check --tag "$TARGET_TAG" --github-output "$GITHUB_OUTPUT"
+
+  android:
+    name: Android 正式签名构建 (arm64 + amd64)
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+      - name: Set NDK home
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: bun install --frozen-lockfile
+      - name: Decode release keystore to runner temp
+        env:
+          MYGO_ANDROID_KEYSTORE_BASE64: ${{ secrets.MYGO_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$MYGO_ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: MYGO_ANDROID_KEYSTORE_BASE64 secret is empty" >&2
+            exit 1
+          fi
+          printf '%s' "$MYGO_ANDROID_KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/yszhp-release.jks"
+          chmod 600 "${{ runner.temp }}/yszhp-release.jks"
+      - name: Inject release keystore into mygo.config.ts (transient)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/yszhp-release.jks
+        run: |
+          python3 - "$KEYSTORE_PATH" <<'EOF'
+          import re, sys
+          path = sys.argv[1]
+          with open("mygo.config.ts", "r", encoding="utf-8") as f:
+              text = f.read()
+          matches = re.findall(r"^    versionCode:\s*\d+,\n", text, flags=re.MULTILINE)
+          assert len(matches) == 1, f"Expected exactly 1 versionCode line, got {len(matches)}"
+          anchor = matches[0]
+          inject = anchor + f'    keystore: "{path}",\n    keyAlias: "yszhp-upload",\n'
+          with open("mygo.config.ts", "w", encoding="utf-8") as f:
+              f.write(text.replace(anchor, inject, 1))
+          EOF
+          grep -n "keystore\|keyAlias" mygo.config.ts
+      - name: Go vet & test
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build Android APK (arm64, release-signed)
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.MYGO_ANDROID_KEY_PASSWORD }}
+        run: |
+          ./node_modules/.bin/mygo build -platform android/arm64
+          mkdir -p release-out
+          FOUND=0
+          for f in build/android/*.apk dist/android/*.apk; do
+            [ -e "$f" ] || continue
+            mv "$f" "release-out/yszhp-${VERSION}-android-arm64.apk"
+            FOUND=1
+            break
+          done
+          [ "$FOUND" -eq 1 ] || { echo "ERROR: arm64 APK not found"; exit 1; }
+      - name: Build Android APK (amd64, release-signed)
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.MYGO_ANDROID_KEY_PASSWORD }}
+        run: |
+          ./node_modules/.bin/mygo build -platform android/amd64
+          FOUND=0
+          for f in build/android/*.apk dist/android/*.apk; do
+            [ -e "$f" ] || continue
+            mv "$f" "release-out/yszhp-${VERSION}-android-amd64.apk"
+            FOUND=1
+            break
+          done
+          [ "$FOUND" -eq 1 ] || { echo "ERROR: amd64 APK not found"; exit 1; }
+      - name: Verify release signatures and certificate fingerprint
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for apk in release-out/*.apk; do
+            echo "== Verifying $apk =="
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+            ACTUAL_SHA256=$("$APKSIGNER" verify --print-certs "$apk" | grep -m1 "SHA-256 digest:" | awk -F': ' '{print tolower($2)}' | tr -d ':[:space:]')
+            echo "Actual cert SHA-256: $ACTUAL_SHA256"
+            if [ "$ACTUAL_SHA256" != "$EXPECTED_ANDROID_CERT_SHA256" ]; then
+              echo "ERROR: $apk cert SHA-256 mismatch! expected=$EXPECTED_ANDROID_CERT_SHA256 actual=$ACTUAL_SHA256" >&2
+              exit 1
+            fi
+          done
+      - name: Cleanup keystore and restore mygo.config.ts
+        if: always()
+        run: |
+          rm -f "${{ runner.temp }}/yszhp-release.jks"
+          git checkout -- mygo.config.ts
+          git diff --exit-code -- mygo.config.ts
+      - name: Upload Android release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-out/*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows 原生构建 (amd64)
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - run: bun install --frozen-lockfile
+      - name: Go vet & test
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build Windows exe (amd64)
+        shell: bash
+        env:
+          MYGO_LDFLAGS: "-X yszhp-mygo-spike/internal/config.AppKey=${{ secrets.MIRROR_APP_KEY }}"
+        run: ./node_modules/.bin/mygo build -platform windows/amd64
+      - name: Package and verify Windows artifacts
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          $exe = Get-Item build/windows-amd64/yszhp.exe -ErrorAction Stop
+          if ($exe.Length -lt 1024) { throw "exe suspiciously small: $($exe.Length) bytes" }
+          function Assert-PeMagic([string]$FilePath) {
+            $fs = [System.IO.File]::OpenRead($FilePath)
+            try {
+              $magic = New-Object byte[] 2
+              if ($fs.Read($magic, 0, 2) -ne 2) { throw "cannot read header: $FilePath" }
+            } finally { $fs.Close() }
+            if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
+              throw ("Not a PE executable (MZ): $FilePath")
+            }
+          }
+          Assert-PeMagic $exe.FullName
+
+          $targetExe = "release-out/yszhp-$($env:VERSION)-windows-amd64.exe"
+          Copy-Item $exe.FullName $targetExe -Force
+
+          $stageDir = "release-out/portable-stage"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item $exe.FullName "$stageDir/yszhp.exe" -Force
+          Get-ChildItem build/windows-amd64 -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName "$stageDir/$($_.Name)" -Force
+          }
+          Compress-Archive -Path "$stageDir/*" -DestinationPath "release-out/yszhp-$($env:VERSION)-windows-amd64-portable.zip" -Force
+          Remove-Item -Recurse -Force $stageDir
+
+          $setup = Get-ChildItem build/windows-amd64 -Filter "*setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($setup) {
+            Assert-PeMagic $setup.FullName
+            Copy-Item $setup.FullName "release-out/yszhp-$($env:VERSION)-windows-amd64-setup.exe" -Force
+          }
+          Get-ChildItem release-out
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release-out/*.exe
+            release-out/*.zip
+          if-no-files-found: error
+
+  web:
+    name: Web 前端测试与打包
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - run: bun install --frozen-lockfile
+      - name: TypeScript typecheck & Web tests
+        run: |
+          bun run typecheck
+          bun run test:web
+          node --test scripts/test-service-worker.mjs
+      - name: Build standalone Web dist-web
+        env:
+          VITE_APP_KEY: ${{ secrets.MIRROR_APP_KEY }}
+        run: bun run build:web-app
+      - name: Package Web dist tarball
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p release-out
+          tar -C dist-web -czf "release-out/yszhp-${VERSION}-web-dist.tar.gz" .
+      - name: Upload Web release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web
+          path: release-out/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: 发布 GitHub Release
+    needs: [preflight, android, windows, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS, manifest and Release Notes
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -lh release-assets/
+          node scripts/release-meta.mjs manifest \
+            --tag "$TAG" \
+            --assets-dir release-assets \
+            --out-dir release-meta \
+            --commit "$COMMIT_SHA" \
+            --repo "$REPO"
+          cp release-meta/SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          cp release-meta/release-manifest.json release-assets/release-manifest.json
+          cat release-meta/RELEASE_NOTES.md
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          TITLE="云上杂货铺 ${TAG}"
+          EXTRA_FLAGS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_FLAGS+=("--prerelease")
+          fi
+          if [ "$DRAFT" = "true" ]; then
+            EXTRA_FLAGS+=("--draft")
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, updating notes and assets..."
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-meta/RELEASE_NOTES.md "${EXTRA_FLAGS[@]}"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              gh release create "$TAG" release-assets/* \
+                --target "$GITHUB_SHA" \
+                --title "$TITLE" \
+                --notes-file release-meta/RELEASE_NOTES.md \
+                "${EXTRA_FLAGS[@]}"
+            else
+              gh release create "$TAG" release-assets/* \
+                --title "$TITLE" \
+                --notes-file release-meta/RELEASE_NOTES.md \
+                "${EXTRA_FLAGS[@]}"
+            fi
+          fi

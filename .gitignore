@@ -10,3 +10,4 @@ mygo_windows_*.syso
 # generated inside CI and never written to the checkout).
 *.jks
 *.keystore
+.env*
