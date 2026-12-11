@@ -22,6 +22,9 @@ import type {
 import { WebDB } from "./db";
 import { WebHarness } from "./harness";
 import { WebOPFS } from "./opfs";
+import { downloadRange, strongDownloadETag, writeDownloadStream } from "./download-stream";
+import { LocalSearch, type SearchQuery } from "./local-search";
+import { MirrorRequestError, terminalMirrorError } from "./mirror-policy";
 
 const DOWNLOAD_GATEWAY = "https://api.superterra.online:7443";
 const DIRECT_MIRRORS = [
@@ -79,9 +82,11 @@ export class WebServices {
       us1: DIRECT_MIRRORS[2],
       sz1: DIRECT_MIRRORS[3],
     };
-    const all = [DOWNLOAD_GATEWAY, ...DIRECT_MIRRORS];
-    const first = map[this.preferredNode] ?? DOWNLOAD_GATEWAY;
-    return [first, ...all.filter((u) => u !== first)];
+    const preferred = map[this.preferredNode];
+    const fallback = DIRECT_MIRRORS.filter((url) => url !== preferred);
+    return preferred && preferred !== DOWNLOAD_GATEWAY
+      ? [DOWNLOAD_GATEWAY, preferred, ...fallback]
+      : [DOWNLOAD_GATEWAY, ...fallback];
   }
 
   private normalizePath(raw: string): string {
@@ -145,32 +150,72 @@ export class WebServices {
     return {
       listDirectory: async (path: string, page: number, perPage: number): Promise<ListResult> => {
         const normalized = this.normalizePath(path);
-        const existing = await this.db.getAll<FsNode>("fs_nodes");
-        if (existing.length === 0) {
-          await this.harness.syncIndex(false).catch(() => undefined);
+        let result = await this.db.listChildren(normalized, page, perPage);
+        if (result.total === 0 && !(await this.db.hasNodes())) {
+          await this.harness.refreshIndex();
+          result = await this.db.listChildren(normalized, page, perPage);
         }
-        const all = await this.db.getAll<FsNode>("fs_nodes");
-        const children = all
-          .filter((n) => n.parentPath === normalized)
-          .sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name)));
-        const mapped = children.map((n) => this.toFsItem(n, normalized));
-        const total = mapped.length;
-        let items = mapped;
-        if (perPage > 0) {
-          const p = Math.max(1, page);
-          const start = (p - 1) * perPage;
-          items = mapped.slice(start, start + perPage);
-        }
-        return { items, total, readme: "", header: "" };
+        return { items: result.items.map((n) => this.toFsItem(n, normalized)),
+          total: result.total, readme: "", header: "" };
       },
       refreshDirectory: async (path: string, page: number, perPage: number): Promise<ListResult> => {
-        await this.harness.syncIndex(true);
+        await this.harness.refreshIndex();
         return this.catalogBinding().listDirectory(path, page, perPage);
       },
       searchRemote: async (): Promise<FsItem[]> => {
         throw new Error("远程搜索不可用");
       },
     };
+  }
+
+  private searchWorker: Worker | null = null;
+  private searchWorkerUnavailable = false;
+  private searchSequence = 0;
+  private fallbackSearch?: LocalSearch;
+  private readonly searchRequests = new Map<number, (result?: SearchResultItem[]) => void>();
+
+  private async searchWithWorker(query: SearchQuery): Promise<SearchResultItem[]> {
+    if (!query.query.trim() && !query.subject.trim() && !query.onlyOffline) return [];
+    if (!this.searchWorkerUnavailable && typeof Worker !== "undefined" &&
+        typeof indexedDB !== "undefined" && await this.db.usesPersistentStorage()) {
+      try {
+        if (!this.searchWorker) {
+          const worker = new Worker(new URL("./search-worker.ts", import.meta.url), { type: "module" });
+          const fail = () => {
+            worker.terminate();
+            this.searchWorker = null;
+            this.searchWorkerUnavailable = true;
+            for (const finish of this.searchRequests.values()) finish();
+          };
+          worker.onerror = fail;
+          worker.onmessageerror = fail;
+          worker.onmessage = (event: MessageEvent<{ id: number; results?: SearchResultItem[] }>) =>
+            this.searchRequests.get(event.data.id)?.(event.data.results);
+          this.searchWorker = worker;
+        }
+        const worker = this.searchWorker;
+        const id = ++this.searchSequence;
+        const results = await new Promise<SearchResultItem[] | undefined>((resolve) => {
+          const timeout = setTimeout(() => {
+            this.searchWorkerUnavailable = true;
+            worker.terminate();
+            if (this.searchWorker === worker) this.searchWorker = null;
+            for (const finish of this.searchRequests.values()) finish();
+          }, 5_000);
+          this.searchRequests.set(id, (result) => {
+            clearTimeout(timeout);
+            this.searchRequests.delete(id);
+            resolve(result);
+          });
+          try { worker.postMessage({ id, query }); }
+          catch { this.searchRequests.get(id)?.(); }
+        });
+        if (results) return results;
+      } catch {
+        this.searchWorkerUnavailable = true;
+      }
+    }
+    return (this.fallbackSearch ??= new LocalSearch(this.db)).run(query);
   }
 
   // ---- Search ----
@@ -182,42 +227,8 @@ export class WebServices {
         onlyOffline: boolean,
         limit: number,
       ): Promise<SearchResultItem[]> => {
-        const q = query.trim().toLowerCase();
-        const subj = subjectFilter.trim();
-        if (!q && !subj && !onlyOffline) return [];
-
-        const nodes = await this.db.getAll<FsNode>("fs_nodes");
-        let cachedSet: Set<string> | null = null;
-        if (onlyOffline) {
-          const cached = await this.db.getCachedFiles();
-          cachedSet = new Set(cached.filter((c) => c.tier === "offline").map((c) => c.remotePath));
-        }
-
-        const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-        const hits: SearchResultItem[] = [];
-        for (const n of nodes) {
-          if (subj && n.subject !== subj) continue;
-          if (cachedSet && !cachedSet.has(n.path)) continue;
-          if (tokens.length > 0) {
-            const hay = `${n.name} ${n.path} ${n.subject} ${n.pinyinFull} ${n.pinyinAbbr}`.toLowerCase();
-            if (!tokens.every((t) => hay.includes(t))) continue;
-          }
-          hits.push({
-            path: n.path,
-            name: n.name,
-            subject: n.subject,
-            isDir: n.isDir,
-            size: n.size,
-            via: "like",
-            source: "local",
-          });
-        }
-        hits.sort((a, b) => {
-          if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-          if (a.path.length !== b.path.length) return a.path.length - b.path.length;
-          return a.name.localeCompare(b.name);
-        });
-        return hits.slice(0, limit > 0 ? limit : 100);
+        const request = { query, subject: subjectFilter, onlyOffline, limit };
+        return this.searchWithWorker(request);
       },
       searchRemote: async (): Promise<SearchResultItem[]> => {
         throw new Error("远程搜索不可用");
@@ -255,7 +266,32 @@ export class WebServices {
     return taskId;
   }
 
-  private async runDownload(task: DownloadTask): Promise<void> {
+  private readonly fileWrites = new Map<string, Promise<void>>();
+  private readonly downloadRuns = new Map<string, Promise<void>>();
+
+  private withFileWrite(path: string, action: () => Promise<void>): Promise<void> {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    if (locks) return locks.request("yszhp-download:" + path, action);
+    const previous = this.fileWrites.get(path) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(action).finally(() => {
+      if (this.fileWrites.get(path) === current) this.fileWrites.delete(path);
+    });
+    this.fileWrites.set(path, current);
+    return current;
+  }
+
+  private runDownload(task: DownloadTask): Promise<void> {
+    const running = this.downloadRuns.get(task.id);
+    if (running) return running;
+    const pending = this.withFileWrite(task.remotePath, async () => {
+      const latest = await this.db.get<DownloadTask>("download_tasks", task.id);
+      if (latest?.status === "queued") await this.downloadLocked(latest);
+    }).finally(() => this.downloadRuns.delete(task.id));
+    this.downloadRuns.set(task.id, pending);
+    return pending;
+  }
+
+  private async downloadLocked(task: DownloadTask): Promise<void> {
     const ctrl = new AbortController();
     this.activeAbort.set(task.id, ctrl);
     task.status = "running";
@@ -287,17 +323,30 @@ export class WebServices {
         if (ctrl.signal.aborted) break;
         task.activeMirror = base;
         try {
-          const partBytes = (await this.opfs.readFile(`${task.remotePath}.part`)) ?? new Uint8Array(0);
-          const headers: Record<string, string> = {};
-          if (envAppKey) headers["X-App-Key"] = envAppKey;
-          if (partBytes.byteLength > 0) {
-            headers["Range"] = `bytes=${partBytes.byteLength}-`;
-          }
-          const resp = await fetch(`${base}/dl/${encodedRel}`, { headers, signal: ctrl.signal });
-          if (resp.status === 404) {
-            if (base === DOWNLOAD_GATEWAY) {
-              throw new Error(NOT_FOUND_MESSAGE);
+          const part = task.partPath.replace(/^opfs:\/\//, "");
+          const stored = await this.opfs.exists(part);
+          let offset = stored.size === task.downloadedBytes && strongDownloadETag(task.etag)
+            ? stored.size : 0;
+          const request = (position: number) => {
+            const headers: Record<string, string> = {};
+            if (envAppKey) headers["X-App-Key"] = envAppKey;
+            if (position > 0) {
+              headers["Range"] = `bytes=${position}-`;
+              headers["If-Range"] = task.etag;
             }
+            return fetch(`${base}/dl/${encodedRel}`, { headers, signal: ctrl.signal });
+          };
+          let resp = await request(offset);
+          let total = downloadRange(resp, offset, task.etag);
+          if (offset > 0 && (resp.status === 416 || resp.status === 206 && total === null)) {
+            await resp.body?.cancel();
+            offset = 0;
+            resp = await request(0);
+            total = null;
+          }
+          const terminal = terminalMirrorError(resp, base === DOWNLOAD_GATEWAY);
+          if (terminal) throw terminal;
+          if (resp.status === 404) {
             lastErr = new Error(NOT_FOUND_MESSAGE);
             continue;
           }
@@ -308,47 +357,34 @@ export class WebServices {
           }
 
           allNotFound = false;
-          const totalHeader = Number(resp.headers.get("Content-Length") || "0");
-          const useAppend = resp.status === 206 && partBytes.byteLength > 0;
-          task.expectedSize = useAppend ? partBytes.byteLength + totalHeader : totalHeader;
-
-          const reader = resp.body?.getReader();
-          const chunks: Uint8Array[] = useAppend ? [partBytes] : [];
-          let received = useAppend ? partBytes.byteLength : 0;
-
-          if (reader) {
-            let lastEmit = 0;
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                chunks.push(value);
-                received += value.byteLength;
-                const tNow = Date.now();
-                if (tNow - lastEmit >= 250) {
-                  lastEmit = tNow;
-                  task.downloadedBytes = received;
-                  this.emitDownloadProgress(task);
-                }
-              }
-            }
-          } else {
-            const buf = new Uint8Array(await resp.arrayBuffer());
-            chunks.push(buf);
-            received += buf.byteLength;
+          if (resp.status !== 200 && (resp.status !== 206 || total === null)) {
+            await resp.body?.cancel();
+            throw new Error("下载响应的范围无效");
           }
-
-          const merged = new Uint8Array(received);
-          let off = 0;
-          for (const c of chunks) {
-            merged.set(c, off);
-            off += c.byteLength;
+          if (resp.status === 200) {
+            offset = 0;
+            await this.opfs.deleteFile(part);
+            const header = resp.headers.get("Content-Length");
+            const length = header === null ? NaN : Number(header);
+            total = resp.headers.get("Content-Encoding") === null && Number.isSafeInteger(length) && length >= 0
+              ? length : node?.size && node.size > 0 ? node.size : null;
+            task.etag = strongDownloadETag(resp.headers.get("ETag"));
+            task.downloadedBytes = 0;
           }
-          await this.opfs.writeFile(task.remotePath, merged);
-          await this.opfs.deleteFile(`${task.remotePath}.part`);
+          task.expectedSize = total ?? 0;
+          await this.db.put("download_tasks", { ...task });
+          const received = await writeDownloadStream(resp.body, offset, total, ctrl.signal, async (position, block) => {
+            await this.opfs.appendFile(part, position, block);
+            task.downloadedBytes = position + block.length;
+            await this.db.put("download_tasks", { ...task });
+            this.emitDownloadProgress(task);
+          });
+          ctrl.signal.throwIfAborted();
+          if (received === 0) await this.opfs.writeFile(part, new Uint8Array());
+          await this.opfs.promoteFile(part, task.remotePath);
 
-          task.downloadedBytes = merged.byteLength;
-          task.expectedSize = merged.byteLength;
+          task.downloadedBytes = received;
+          task.expectedSize = received;
           task.status = "completed";
           task.updatedAt = Date.now();
           this.emitDownloadProgress(task);
@@ -359,17 +395,17 @@ export class WebServices {
             localPath: `opfs://${task.remotePath}`,
             tier: task.tier,
             subject: task.subject,
-            sizeBytes: merged.byteLength,
-            fingerprint: node?.fingerprint ?? `${merged.byteLength}||`,
+            sizeBytes: received,
+            fingerprint: node?.fingerprint ?? `${received}||`,
             lastAccessedAt: Date.now(),
             remoteHasUpdate: false,
           } satisfies CachedFile);
           return;
         } catch (err) {
           if (ctrl.signal.aborted) break;
-          if (err instanceof Error && err.message === NOT_FOUND_MESSAGE) {
+          if (err instanceof MirrorRequestError) {
             task.status = "failed";
-            task.errorMessage = NOT_FOUND_MESSAGE;
+            task.errorMessage = err.message;
             task.updatedAt = Date.now();
             await this.db.put("download_tasks", { ...task });
             return;
@@ -380,6 +416,8 @@ export class WebServices {
       }
 
       if (ctrl.signal.aborted) {
+        const latest = await this.db.get<DownloadTask>("download_tasks", task.id);
+        if (latest?.status === "canceled") return;
         if (task.status === "running") task.status = "paused";
         task.updatedAt = Date.now();
         await this.db.put("download_tasks", { ...task });
@@ -431,6 +469,7 @@ export class WebServices {
         return n;
       },
       resume: async (taskId: string) => {
+        if (this.activeAbort.get(taskId)?.signal.aborted) await this.downloadRuns.get(taskId);
         const t = await this.db.get<DownloadTask>("download_tasks", taskId);
         if (!t) throw new Error("task not found");
         t.status = "queued";
@@ -443,7 +482,7 @@ export class WebServices {
         t.status = "canceled";
         await this.db.put("download_tasks", t);
         this.activeAbort.get(taskId)?.abort();
-        await this.opfs.deleteFile(`${t.remotePath}.part`);
+        await this.withFileWrite(t.remotePath, () => this.opfs.deleteFile(`${t.remotePath}.part`));
       },
       listTasks: async (): Promise<DownloadTask[]> => {
         const list = await this.db.getDownloadTasks();

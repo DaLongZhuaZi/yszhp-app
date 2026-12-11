@@ -43,32 +43,13 @@
 // shell DefaultApp/PreviewItem return ErrUnsupported). The user picks
 // WPS / Microsoft Office / any target in the chooser.
 import { Catalog, Harness, Office, type FsItem } from "../platform/bridge";
-import { catalogUrl, navigate } from "../router";
+import { catalogUrl, getBackTarget, navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
 import { downloadFile, downloadPreviewFile, getTask, onDownloadProgress } from "../services/download";
 import { getCachedFile, openFile, recordRecentOpen } from "../services/library";
 
-// Office extension set: same 14 extensions as Go office.IsOfficeDocument
-// (internal/office/office.go) and Flutter _officeExtensions
-// (app/lib/core/utils/format_utils.dart:14-27). TS cannot import Go, so
-// the set is copied here; keep the three in sync.
-const OFFICE_EXTENSIONS: ReadonlySet<string> = new Set([
-  "doc", "docx", "ppt", "pptx",
-  "xls", "xlsx", "xlsm",
-  "wps", "dps", "et",
-  "odt", "odp", "ods",
-  "rtf",
-]);
-
-function extOf(name: string): string {
-  const i = name.lastIndexOf(".");
-  return i < 0 || i === name.length - 1 ? "" : name.slice(i + 1).toLowerCase();
-}
-
-export function isOfficeDocument(name: string): boolean {
-  return OFFICE_EXTENSIONS.has(extOf(name));
-}
+import { extOf, isOfficeDocument } from "../services/office-type";
 
 // buildKkFileViewUrl mirrors Go office.BuildKkFileViewURL exactly:
 // {base}/onlinePreview?url={base64(utf8(fileUrl)) then URL-encoded}.
@@ -132,9 +113,18 @@ export function renderOfficeViewerPage(
   const page = document.createElement("div");
   page.className = "search-page";
 
+  const headRow = document.createElement("div");
+  headRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:4px;";
+  const topBack = document.createElement("button");
+  topBack.type = "button";
+  topBack.className = "link-btn";
+  topBack.textContent = "‹ 返回";
+  topBack.addEventListener("click", () => navigate(getBackTarget(catalogUrl(parentOf(remotePath)))));
   const head = document.createElement("h2");
+  head.style.margin = "0";
   head.textContent = baseName(remotePath);
-  page.appendChild(head);
+  headRow.append(topBack, head);
+  page.appendChild(headRow);
 
   const sub = document.createElement("p");
   sub.className = "muted";
@@ -364,8 +354,8 @@ export function renderOfficeViewerPage(
     const back = document.createElement("button");
     back.type = "button";
     back.className = "btn";
-    back.textContent = "返回目录";
-    back.addEventListener("click", () => navigate(catalogUrl(parentOf(remotePath))));
+    back.textContent = "返回上一页";
+    back.addEventListener("click", () => navigate(getBackTarget(catalogUrl(parentOf(remotePath)))));
     const retry = document.createElement("button");
     retry.type = "button";
     retry.className = "btn";

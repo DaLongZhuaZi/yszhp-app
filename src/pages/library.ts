@@ -18,7 +18,7 @@
 // directory listing (Catalog.listDirectory("/", 1, 0), dirs only).
 import { Catalog, Search } from "../platform/bridge";
 import { navigate, officeUrl, pdfUrl } from "../router";
-import { isOfficeDocument } from "./office-viewer";
+import { isOfficeDocument } from "../services/office-type";
 import { createFileRow, formatDate, formatSize } from "../components/file-row";
 import { createSearchBox } from "../components/search-box";
 import { showToast } from "../components/toast";

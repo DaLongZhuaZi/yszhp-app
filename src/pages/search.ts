@@ -9,8 +9,8 @@
 // lives in the Preferences plugin through the System binding (Go-side
 // only, M0.5 verified); see internal/system/preferences.go.
 import { Search, System, type SearchResultItem } from "../platform/bridge";
-import { catalogUrl, navigate, officeUrl, pdfUrl, replaceHash, searchUrl } from "../router";
-import { isOfficeDocument } from "./office-viewer";
+import { catalogUrl, navigate, officeUrl, pdfUrl, replaceHash, restoreRouteScroll, searchUrl } from "../router";
+import { isOfficeDocument } from "../services/office-type";
 import { createFileRow, formatSize } from "../components/file-row";
 import { createSearchBox } from "../components/search-box";
 import { showToast } from "../components/toast";
@@ -194,6 +194,7 @@ export function renderSearchPage(container: HTMLElement, initialQ: string): () =
       const local = await Search.searchLocal(query, "", false, 100);
       if (!alive || mySeq !== seq) return;
       renderItems(local);
+      restoreRouteScroll();
       void recordHistory(query).catch(() => undefined);
     } catch (err) {
       if (!alive || mySeq !== seq) return;
