@@ -1,3 +1,4 @@
+import { isWebRuntime } from "../platform/bridge";
 import { showToast } from "./toast";
 import { downloadFile, getTask } from "../services/download";
 import { getCachedFile, openFile } from "../services/library";
@@ -38,7 +39,7 @@ export function originalFileButton(path: string, name: string, localPath?: strin
         pending.set(path, task);
       }
       await openFile(await task);
-      showToast("原文件已交给浏览器下载，可从下载列表选择其他应用打开。");
+      showToast(isWebRuntime() ? "原文件已交给浏览器下载。" : "原文件已保存，已交给系统打开。");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "无法下载原文件，请重试。");
     } finally {

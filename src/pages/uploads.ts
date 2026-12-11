@@ -1,3 +1,4 @@
+import { pickNativeUpload } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 import {
   Harness,
@@ -75,10 +76,21 @@ export function renderUploadsPage(container: HTMLElement): () => void {
   } else {
     pathInput = document.createElement("input");
     pathInput.type = "text";
-    pathInput.placeholder = "输入本地文件完整路径，例如 D:\\notes\\高数期末.pdf";
+    pathInput.readOnly = true;
+    pathInput.placeholder = "尚未选择文件";
     pathInput.className = "ui-input";
-    pathInput.setAttribute("aria-label", "本地文件路径");
-    uploadCard.appendChild(pathInput);
+    pathInput.setAttribute("aria-label", "已选文件");
+    const choose = document.createElement("button");
+    choose.type = "button";
+    choose.className = "option-btn";
+    choose.textContent = "选择上传文件";
+    const chosen = pathInput;
+    choose.onclick = () => {
+      void pickNativeUpload().then((path) => {
+        if (path && alive) chosen.value = path;
+      }).catch(() => showToast("无法打开文件选择器，请重试。"));
+    };
+    uploadCard.append(choose, pathInput);
   }
 
   const nameInput = document.createElement("input");
@@ -279,7 +291,7 @@ export function renderUploadsPage(container: HTMLElement): () => void {
         ? selectedWebFile
         : (pathInput?.value.trim() || null);
       if (!target) {
-        showToast(isWebRuntime() ? "请先选择要上传的文件" : "请输入本地文件路径");
+        showToast(isWebRuntime() ? "请先选择要上传的文件" : "请先选择要上传的文件");
         return;
       }
       uploadBtn.disabled = true;

@@ -81,13 +81,14 @@ func collectPaths(rows sqlite.Rows) ([]string, error) {
 // produced it ("fts" | "like" | "mixed"); Source is always "local"
 // in M2 (remote search is dead).
 type SearchResultItem struct {
-	Path    string `json:"path"`
-	Name    string `json:"name"`
-	Subject string `json:"subject"`
-	IsDir   bool   `json:"isDir"`
-	Size    int64  `json:"size"`
-	Via     string `json:"via"`
-	Source  string `json:"source"`
+	CompanionAvailable bool   `json:"companionAvailable"`
+	Path               string `json:"path"`
+	Name               string `json:"name"`
+	Subject            string `json:"subject"`
+	IsDir              bool   `json:"isDir"`
+	Size               int64  `json:"size"`
+	Via                string `json:"via"`
+	Source             string `json:"source"`
 }
 
 // RemoteSearcher is retained only so NewService keeps its M1
@@ -212,7 +213,7 @@ func (s *Service) SearchLocal(ctx context.Context, query, subjectFilter string, 
 	if onlyOffline {
 		where = append(where, `EXISTS (SELECT 1 FROM cached_files cf WHERE cf.remote_path = fs_nodes.path AND cf.tier = 'offline')`)
 	}
-	sql := `SELECT path, name, subject, is_dir, size FROM fs_nodes`
+	sql := `SELECT path, name, subject, is_dir, size, (companion_has=1 OR coalesce(companion_pdf_path, '')<>'') FROM fs_nodes`
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -256,8 +257,8 @@ func tableExists(ctx context.Context, db *sqlite.DB, name string) (bool, error) 
 func rowsToItems(rows sqlite.Rows, via, source string) ([]SearchResultItem, error) {
 	out := make([]SearchResultItem, 0, len(rows.Values))
 	for _, r := range rows.Values {
-		if len(r) != 5 {
-			return nil, fmt.Errorf("search: row has %d columns, want 5", len(r))
+		if len(r) != 6 {
+			return nil, fmt.Errorf("search: row has %d columns, want 6", len(r))
 		}
 		path, _ := r[0].(string)
 		name, _ := r[1].(string)
@@ -270,8 +271,10 @@ func rowsToItems(rows sqlite.Rows, via, source string) ([]SearchResultItem, erro
 		if n, ok := r[4].(int64); ok {
 			size = n
 		}
+		companion, _ := r[5].(int64)
 		out = append(out, SearchResultItem{
-			Path: path, Name: name, Subject: subject,
+			CompanionAvailable: companion != 0,
+			Path:               path, Name: name, Subject: subject,
 			IsDir: isDir, Size: size, Via: via, Source: source,
 		})
 	}

@@ -12,6 +12,7 @@
 package system
 
 import (
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/preferences"
 )
 
@@ -32,4 +33,13 @@ func (PreferencesStore) GetSetting(key string) (string, error) {
 // SetSetting writes a setting value.
 func (PreferencesStore) SetSetting(key, value string) error {
 	return preferences.Set(key, value)
+}
+
+// PickUploadFile returns a path the application can read, or empty on cancel.
+func (PreferencesStore) PickUploadFile() (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "选择上传文件"})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
 }

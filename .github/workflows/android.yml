@@ -4,7 +4,7 @@ name: Android app build
 # TX_2 (Windows) is not used for builds; it is only for running/verification.
 on:
   push:
-    branches: [main, mygo-app, feat/client-alignment, codex/web-directory-index]
+    branches: [codex/native-parity, main, mygo-app, feat/client-alignment, codex/web-directory-index]
   workflow_dispatch:
 
 jobs:
@@ -169,7 +169,7 @@ jobs:
           path = sys.argv[1]
           with open("mygo.config.ts") as f:
               text = f.read()
-          anchor = "    versionCode: 10,\n"
+          anchor = "    versionCode: 11,\n"
           inject = anchor + f'    keystore: "{path}",\n    keyAlias: "yszhp-throwaway",\n'
           assert text.count(anchor) == 1, "mygo.config.ts: versionCode anchor not found exactly once"
           with open("mygo.config.ts", "w") as f:

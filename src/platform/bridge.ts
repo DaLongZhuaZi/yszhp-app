@@ -1,6 +1,7 @@
 // Runtime service bridge: routes calls to native mygo bindings inside the
 // Android/Windows app (where globalThis.mygo is injected), and to the
 // TypeScript browser adapter in the Web runtime.
+import { bind } from "mygo-runtime";
 import * as mygo from "../mygo";
 import { getWebAdapter } from "../web/adapter";
 
@@ -38,3 +39,5 @@ export function uploadSelectedFile(
 ): Promise<mygo.UploadResult | null> {
   return Harness.uploadFile(target as unknown as string, opts);
 }
+
+export const pickNativeUpload = bind<[], string>("System.PickUploadFile", () => []);

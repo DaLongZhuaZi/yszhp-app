@@ -124,7 +124,7 @@ export function renderOfficeViewerPage(
   page.append(topBack);
   const heading = pageHeader(baseName(remotePath), remotePath);
   page.append(heading);
-  if (isWebRuntime()) {
+  {
     const original = document.createElement("div");
     original.className = "document-original";
     const hint = document.createElement("p");
@@ -160,8 +160,7 @@ export function renderOfficeViewerPage(
   };
 
   const sections = document.createElement("div");
-  if (isWebRuntime()) page.insertBefore(sections, page.querySelector(".document-original"));
-  else page.appendChild(sections);
+  page.insertBefore(sections, page.querySelector(".document-original"));
   container.appendChild(page);
 
   const makeSection = (title: string): HTMLElement => {
@@ -321,16 +320,16 @@ export function renderOfficeViewerPage(
         // the call rejects and companion stays unknown — L1 renders
         // muted, L3/L4 still work.
         let companion: string | null | undefined;
-        let companionHas = Boolean(item.companionHas);
-        let fileId = item.fileId ?? 0;
         let companionLocal = "";
         let localKnown = "";
         try {
-          const r = await withTimeout(Office.resolve(remotePath), isWebRuntime() ? 25000 : 5000);
+          let r = await withTimeout(Office.resolve(remotePath), 25000);
+          if (!isWebRuntime() && !r.node.companionHas && !r.node.companionPdfPath) {
+            await withTimeout(Catalog.refreshDirectory(parent, 1, 0), 25000);
+            r = await withTimeout(Office.resolve(remotePath), 5000);
+          }
           if (!alive) return;
-          companion = r.node.companionPdfPath ?? null;
-          if (r.node.companionHas !== undefined) companionHas = Boolean(r.node.companionHas);
-          if (r.node.fileId > 0) fileId = r.node.fileId;
+          companion = r.node.companionPdfPath || r.node.companionPublicPath || null;
           companionLocal = r.companionLocalPath || "";
           localKnown = r.localPath || "";
         } catch {
@@ -339,7 +338,7 @@ export function renderOfficeViewerPage(
         if (!alive) return;
 
         sub.textContent = `${formatSize(item.size)} · ${subjectOf(remotePath)} · ${remotePath}`;
-        renderSections(item, byName, companion, companionHas, fileId, companionLocal, localKnown);
+        renderSections(item, byName, companion, companionLocal, localKnown);
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -374,8 +373,6 @@ export function renderOfficeViewerPage(
     item: FsItem,
     byName: Map<string, FsItem>,
     companion: string | null | undefined,
-    companionHas: boolean,
-    fileId: number,
     companionLocal: string,
     localKnown: string,
   ): void => {
@@ -387,7 +384,7 @@ export function renderOfficeViewerPage(
       void recordRecentOpen(remotePath, item.name, subject, item.size, ext).catch(() => undefined);
     };
 
-    if (isWebRuntime()) {
+    {
       const preview = makeSection("在线阅读");
       preview.classList.add("office-preview-hero");
       if (!companion) {
@@ -417,119 +414,7 @@ export function renderOfficeViewerPage(
       return;
     }
 
-    // ---- L1: companion PDF ----
-    const l1 = makeSection("① 伴生 PDF 预览");
-    if (companion) {
-      const compName = baseName(companion);
-      const generated = companion.startsWith("/dl/community/_preview/");
-      mutedLine(l1, generated ? "服务端已生成伴生 PDF。" : `同目录有伴生 PDF：${compName}`);
-      const compSize = byName.get(compName)?.size ?? 0;
-      actionButton(l1, "用 PDF 预览打开", () => {
-        if (busy) return;
-        setBusy(true);
-        void ensureDownloaded(companion, compSize, compName, companionLocal || undefined, "preview")
-          .then((local) => {
-            if (!alive) return;
-            if (local) navigate(pdfUrl(companion, remotePath));
-          })
-          .finally(() => {
-            if (alive) setBusy(false);
-          });
-      });
-      mutedLine(l1, "在资料库 PDF 阅读器中打开。");
-    } else if (companion === null) {
-      mutedLine(l1, "同目录没有同名伴生 PDF（无 <文件名>.pdf / <去后缀名>.pdf），此级不可用。");
-    } else {
-      mutedLine(l1, "暂时无法核对伴生 PDF 状态，请重试。");
-    }
 
-    // ---- L2: kkFileView online preview (companion PDF capability) ----
-    const l2 = makeSection("② 在线 kkFileView 预览");
-    if (companionHas && fileId > 0) {
-      mutedLine(l2, "服务端已生成伴生 PDF，可申请临时预览凭证并在 kkFileView 打开。");
-      const l2Status = document.createElement("p");
-      l2Status.className = "muted";
-      actionButton(l2, "获取预览并打开 kkFileView", () => {
-        if (busy) return;
-        setBusy(true);
-        l2Status.textContent = "正在请求预览凭证…";
-        void Harness.previewFile(fileId)
-          .then((res) => {
-            if (!alive || !res) return;
-            const kkUrl = buildKkFileViewUrl(res.url);
-            l2Status.textContent = `预览有效期至 ${new Date(res.expiresAt * 1000).toLocaleString()}`;
-            window.open(kkUrl, "_blank", "noopener,noreferrer");
-          })
-          .catch((err: unknown) => {
-            if (!alive) return;
-            const msg = err instanceof Error ? err.message : "预览凭证获取失败";
-            l2Status.textContent = msg;
-            showToast(msg);
-          })
-          .finally(() => {
-            if (alive) setBusy(false);
-          });
-      });
-      l2.appendChild(l2Status);
-    } else {
-      mutedLine(l2, companion === undefined ? "暂时无法核对在线预览状态。" : "暂无在线预览，可下载原文件并用你选的应用查看。");
-    }
-
-    // ---- L3: download + open locally ----
-    const l3 = makeSection("③ 下载原文件并用本地办公软件打开");
-    mutedLine(l3, "大于 50MB 下载前会先确认；打开后在系统列表里选择 WPS / Microsoft Office 等应用。");
-    actionButton(l3, "下载并用本地办公软件打开", () => {
-      if (busy) return;
-      setBusy(true);
-      void ensureDownloaded(remotePath, item.size, item.name, localKnown || undefined)
-        .then(async (local) => {
-          if (!alive || !local) return;
-          try {
-            await openFile(local);
-            if (!alive) return;
-            showToast("已唤起系统打开方式，请在列表中选择 WPS / Microsoft Office 等应用");
-            recordOpen();
-          } catch {
-            if (!alive) return;
-            setProgress(null, OPEN_FAILED_MESSAGE);
-            showToast(OPEN_FAILED_MESSAGE);
-          }
-        })
-        .finally(() => {
-          if (alive) setBusy(false);
-        });
-    });
-
-    // ---- L4: share the file ----
-    const l4 = makeSection("④ 发送文件到其他应用");
-    actionButton(l4, "发送文件到其他应用", () => {
-      if (busy) return;
-      setBusy(true);
-      void ensureDownloaded(remotePath, item.size, item.name, localKnown || undefined)
-        .then(async (local) => {
-          if (!alive || !local) return;
-          try {
-            await openFile(local);
-            if (!alive) return;
-            showToast("已唤起系统分享，请选择目标应用");
-          } catch (err) {
-            if (!alive) return;
-            showToast(err instanceof Error ? err.message : "分享失败");
-          }
-        })
-        .finally(() => {
-          if (alive) setBusy(false);
-        });
-    });
-    mutedLine(
-      l4,
-      "只发送文件本身，不提供可分享的下载链接：收到的链接在浏览器里打不开（缺少 App 鉴权，镜像会返回 403）。",
-    );
-
-    const foot = document.createElement("p");
-    foot.className = "muted";
-    foot.textContent = "在线预览（L2）不可用是分站鉴权所致，不是网络问题。";
-    sections.appendChild(foot);
   };
 
   load();

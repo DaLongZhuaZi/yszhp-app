@@ -1,5 +1,4 @@
 import { originalFileButton } from "../components/original-file";
-import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Search page: debounced search box -> Search.searchLocal (local
 // SQLite/FTS index only, M2). Remote search is dead with the source
@@ -161,11 +160,11 @@ export function renderSearchPage(container: HTMLElement, initialQ: string, initi
       const ext = extOf(it.name);
       const office = isOfficeDocument(it.name);
       const hasPreview = ext === "pdf" || office && "companionAvailable" in it && it.companionAvailable === true;
-      const download = !it.isDir && isWebRuntime() ? originalFileButton(it.path, it.name, undefined, true) : undefined;
+      const download = !it.isDir ? originalFileButton(it.path, it.name, undefined, true) : undefined;
       const action = it.isDir
         ? { label: "打开目录", run: () => navigate(catalogUrl(it.path)) }
         : ext === "pdf"
-          ? { label: "预览", run: () => navigate(pdfUrl(it.path, undefined, isWebRuntime() && it.size <= 50 * 1024 * 1024)) }
+          ? { label: "预览", run: () => navigate(pdfUrl(it.path, undefined, it.size <= 50 * 1024 * 1024)) }
           : office
             ? { label: hasPreview ? "预览" : "查看", run: () => navigate(officeUrl(it.path)) }
             : download ? undefined : { label: "打开目录", run: () => navigate(catalogUrl(parentPath(it.path))) };

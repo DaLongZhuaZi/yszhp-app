@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,7 +43,11 @@ func (s *Service) downloadAttempt(t *DownloadTask) error {
 	allNotFound := true
 	// Snapshot the node order: SetPreferredNode may reorder it while
 	// an attempt is starting; the attempt keeps one consistent order.
-	for _, node := range s.nodeOrder() {
+	nodes := s.nodeOrder()
+	if generatedPreviewID(t) > 0 {
+		nodes = []string{s.gatewayNode}
+	}
+	for _, node := range nodes {
 		err := s.tryNode(ctx, t, node)
 		switch {
 		case err == nil:
@@ -138,6 +143,19 @@ const (
 	outcomeCanceled
 )
 
+func generatedPreviewID(t *DownloadTask) int64 {
+	parts := strings.Split(t.RemotePath, "/")
+	if t.Tier != "preview" || len(parts) != 5 || strings.Join(parts[:3], "/") != "dl/community/_preview" || !strings.HasSuffix(parts[4], ".pdf") {
+		return 0
+	}
+	id, _ := strconv.ParseInt(parts[3], 10, 64)
+	version, _ := strconv.ParseInt(strings.TrimSuffix(parts[4], ".pdf"), 10, 64)
+	if version > 0 && id > 0 {
+		return id
+	}
+	return 0
+}
+
 // doRequest builds one mirror request: X-App-Key when configured (never
 // Referer), Range + If-Range when resuming.
 func (s *Service) doRequest(ctx context.Context, t *DownloadTask, node string, offset int64) (*http.Response, error) {
@@ -145,11 +163,27 @@ func (s *Service) doRequest(ctx context.Context, t *DownloadTask, node string, o
 	if s.sourceLookup != nil && s.sourceLookup(t.RemotePath) == "community" && !strings.HasPrefix(reqPath, "community/") {
 		reqPath = "community/" + reqPath
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mirrorURL(node, reqPath), nil)
+	target := mirrorURL(node, reqPath)
+	if previewID := generatedPreviewID(t); previewID > 0 {
+		if s.previewURL == nil {
+			return nil, errors.New("preview service unavailable")
+		}
+		value, err := s.previewURL(ctx, previewID)
+		if err != nil {
+			return nil, err
+		}
+		u, err := url.Parse(value)
+		if err != nil || u.Scheme != "https" || u.Host != "api.superterra.online:7443" ||
+			u.Path != "/"+t.RemotePath || u.Query().Get("token") == "" {
+			return nil, errors.New("preview capability does not match the file")
+		}
+		target = u.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}
-	if s.appKey != "" {
+	if s.appKey != "" && generatedPreviewID(t) == 0 {
 		req.Header.Set("X-App-Key", s.appKey)
 	}
 	if offset > 0 {
@@ -158,10 +192,20 @@ func (s *Service) doRequest(ctx context.Context, t *DownloadTask, node string, o
 			req.Header.Set("If-Range", t.ETag)
 		}
 	}
-	resp, err := s.http.Do(req)
+	client := s.http
+	if generatedPreviewID(t) > 0 {
+		// Do not forward capability tokens on redirects or include them in errors.
+		copy := *client
+		copy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+		client = &copy
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, s.contextErr(t.ID)
+		}
+		if generatedPreviewID(t) > 0 {
+			return nil, errors.New("preview download request failed")
 		}
 		return nil, err
 	}

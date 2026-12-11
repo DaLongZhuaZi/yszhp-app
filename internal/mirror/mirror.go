@@ -150,6 +150,7 @@ type Service struct {
 	nodes        []string
 	gatewayNode  string
 	sourceLookup func(string) string
+	previewURL   func(context.Context, int64) (string, error)
 	appKey       string
 	dir          string
 
@@ -205,6 +206,11 @@ func WithSourceLookup(fn func(string) string) Option {
 // config.AppKey). Empty means the header is omitted.
 func WithAppKey(key string) Option {
 	return func(s *Service) { s.appKey = key }
+}
+
+// WithPreviewURL issues a short-lived capability URL for a generated companion.
+func WithPreviewURL(fn func(context.Context, int64) (string, error)) Option {
+	return func(s *Service) { s.previewURL = fn }
 }
 
 // WithHTTPClient overrides the HTTP client (default: a client with a

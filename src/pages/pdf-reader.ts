@@ -101,7 +101,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   title.textContent = baseName(remotePath);
   title.title = remotePath;
   header.append(backBtn, title);
-  if (isWebRuntime()) header.append(originalFileButton(originalPath, baseName(originalPath), undefined, true));
+  header.append(originalFileButton(originalPath, baseName(originalPath), undefined, true));
   root.appendChild(header);
 
   // ---- toolbar ----
@@ -400,7 +400,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
     prevBtn.disabled = target <= 1;
     nextBtn.disabled = target >= totalPages;
     scheduleSave(target);
-    if (isWebRuntime()) setWebReading({ path: remotePath, original: originalPath, page: target });
+    setWebReading({ path: remotePath, original: originalPath, page: target });
     paintPage(target);
   };
 
@@ -625,7 +625,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string, 
   let downloadUnsub: (() => void) | null = null;
   const startDownload = (prepared: PreparedFile): void => {
     showState("loading", "正在开始下载…");
-    const download = isWebRuntime() && remotePath.startsWith("/dl/community/_preview/") ? downloadPreviewFile : downloadFile;
+    const download = remotePath.startsWith("/dl/community/_preview/") ? downloadPreviewFile : downloadFile;
     void download(remotePath)
       .then((taskId) => {
         if (!alive) return;

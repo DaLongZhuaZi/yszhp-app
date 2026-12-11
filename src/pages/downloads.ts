@@ -1,5 +1,4 @@
 import { originalFileButton } from "../components/original-file";
-import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Downloads page: task list with inline progress bars + pause / resume /
 // cancel per task (plan §5 downloads_page: a task-row list, each row with
@@ -180,7 +179,7 @@ export function renderDownloadsPage(container: HTMLElement): () => void {
       }
       // Completed rows offer both their in-app reader and the original file.
       if (t.status === "completed") {
-        if (isWebRuntime()) actions.append(originalFileButton(t.remotePath, t.fileName, t.localPath, true));
+        actions.append(originalFileButton(t.remotePath, t.fileName, t.localPath, true));
         row.style.cursor = "pointer";
         row.addEventListener("click", () => {
           if (!alive) return;
