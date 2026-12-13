@@ -447,10 +447,12 @@ function createAssetRow(asset) {
   const left = document.createElement("div");
   const name = document.createElement("div");
   name.className = "asset-name";
-  name.textContent = asset.label;
+  const setup = /^yszhp-(\d+\.\d+\.\d+)-windows-amd64-setup\.exe$/i.exec(asset.name);
+  const downloadName = setup ? `云上资料库-${setup[1]}-Windows-x64-安装程序.exe` : asset.name;
+  name.textContent = setup ? `云上资料库 ${setup[1]} · Windows x64 安装程序` : asset.label;
   const meta = document.createElement("div");
   meta.className = "asset-meta";
-  meta.textContent = `${asset.name} · ${formatSize(asset.size)}`;
+  meta.textContent = `${downloadName} · ${formatSize(asset.size)}`;
   left.append(name, meta);
 
   head.append(left);
@@ -467,6 +469,7 @@ function createAssetRow(asset) {
   const mirrorLink = document.createElement("a");
   mirrorLink.className = "btn btn-primary btn-sm";
   mirrorLink.href = asset.mirrorUrl;
+  if (setup) mirrorLink.download = downloadName;
   mirrorLink.textContent = "镜像加速下载";
 
   const ghLink = document.createElement("a");

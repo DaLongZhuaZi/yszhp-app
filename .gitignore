@@ -11,3 +11,4 @@ mygo_windows_*.syso
 *.jks
 *.keystore
 .env*
+/scripts/windows-brand.nsh

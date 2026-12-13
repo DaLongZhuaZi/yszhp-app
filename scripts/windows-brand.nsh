@@ -1,7 +1,0 @@
-﻿VIProductVersion "0.0.14.0"
-VIFileVersion "0.0.14.0"
-VIAddVersionKey "ProductName" "云上资料库"
-VIAddVersionKey "FileDescription" "云上资料库安装程序"
-VIAddVersionKey "ProductVersion" "0.0.14"
-VIAddVersionKey "FileVersion" "0.0.14"
-VIAddVersionKey "LegalCopyright" "© 云上资料库"
