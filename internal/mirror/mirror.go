@@ -166,6 +166,7 @@ type Service struct {
 	OnCompleted func(*DownloadTask)
 
 	mu         sync.Mutex
+	stateMu    sync.Mutex     // serializes task state checks + epoch guards + DB row transitions (lock order: schedMu -> stateMu -> mu)
 	fileLocks  [64]sync.Mutex // serialize writes for tasks sharing the same part path
 	schedMu    sync.Mutex     // serializes schedule(): two concurrent calls must not pick the same queued task
 	sem        chan struct{}
@@ -439,6 +440,7 @@ func (s *Service) download(remotePath, tier string) (string, error) {
 // tasks cannot be paused.
 func (s *Service) Pause(taskID string) error {
 	s.ensureReconciled()
+	s.stateMu.Lock()
 	s.mu.Lock()
 	if timer, ok := s.timers[taskID]; ok {
 		timer.Stop()
@@ -452,12 +454,15 @@ func (s *Service) Pause(taskID string) error {
 
 	t, err := s.tasks.Get(context.Background(), taskID)
 	if err != nil {
+		s.stateMu.Unlock()
 		return err
 	}
 	switch t.Status {
 	case StatusCompleted, StatusCanceled:
+		s.stateMu.Unlock()
 		return fmt.Errorf("mirror: cannot pause %s task %s", t.Status, taskID)
 	case StatusPaused:
+		s.stateMu.Unlock()
 		return nil
 	}
 	if running {
@@ -466,12 +471,15 @@ func (s *Service) Pause(taskID string) error {
 		t.Status = StatusPaused
 		t.UpdatedAt = time.Now().UnixMilli()
 		_ = s.tasks.Update(context.Background(), &t)
+		s.stateMu.Unlock()
 		cancel()
 		return nil
 	}
 	t.Status = StatusPaused
 	t.UpdatedAt = time.Now().UnixMilli()
-	return s.tasks.Update(context.Background(), &t)
+	err = s.tasks.Update(context.Background(), &t)
+	s.stateMu.Unlock()
+	return err
 }
 
 // PauseAll pauses every task that can still be paused (queued,
@@ -518,14 +526,18 @@ func (s *Service) PauseAll() (int, error) {
 // queued and completed tasks are a no-op; canceled tasks cannot resume.
 func (s *Service) Resume(taskID string) error {
 	s.ensureReconciled()
+	s.stateMu.Lock()
 	t, err := s.tasks.Get(context.Background(), taskID)
 	if err != nil {
+		s.stateMu.Unlock()
 		return err
 	}
 	switch t.Status {
 	case StatusCanceled:
+		s.stateMu.Unlock()
 		return fmt.Errorf("mirror: cannot resume canceled task %s", taskID)
 	case StatusCompleted, StatusRunning, StatusQueued:
+		s.stateMu.Unlock()
 		return nil
 	}
 	t.Status = StatusQueued
@@ -533,8 +545,10 @@ func (s *Service) Resume(taskID string) error {
 	t.ErrorMessage = ""
 	t.UpdatedAt = time.Now().UnixMilli()
 	if err := s.tasks.Update(context.Background(), &t); err != nil {
+		s.stateMu.Unlock()
 		return err
 	}
+	s.stateMu.Unlock()
 	s.schedule()
 	return nil
 }
@@ -543,6 +557,7 @@ func (s *Service) Resume(taskID string) error {
 // cannot be canceled; already-canceled is a no-op.
 func (s *Service) Cancel(taskID string) error {
 	s.ensureReconciled()
+	s.stateMu.Lock()
 	s.mu.Lock()
 	if timer, ok := s.timers[taskID]; ok {
 		timer.Stop()
@@ -556,12 +571,15 @@ func (s *Service) Cancel(taskID string) error {
 
 	t, err := s.tasks.Get(context.Background(), taskID)
 	if err != nil {
+		s.stateMu.Unlock()
 		return err
 	}
 	switch t.Status {
 	case StatusCompleted:
+		s.stateMu.Unlock()
 		return fmt.Errorf("mirror: cannot cancel completed task %s", taskID)
 	case StatusCanceled:
+		s.stateMu.Unlock()
 		return nil
 	}
 	_ = os.Remove(t.PartPath)
@@ -569,8 +587,10 @@ func (s *Service) Cancel(taskID string) error {
 	t.DownloadedBytes = 0
 	t.UpdatedAt = time.Now().UnixMilli()
 	if err := s.tasks.Update(context.Background(), &t); err != nil {
+		s.stateMu.Unlock()
 		return err
 	}
+	s.stateMu.Unlock()
 	if running {
 		cancel()
 	}
@@ -607,8 +627,10 @@ func (s *Service) schedule() {
 		}
 		s.mu.Unlock()
 
+		s.stateMu.Lock()
 		t, ok := s.nextQueued()
 		if !ok {
+			s.stateMu.Unlock()
 			<-s.sem
 			return
 		}
@@ -618,7 +640,9 @@ func (s *Service) schedule() {
 		epoch := s.nextEpoch(t.ID)
 		t.Status = StatusRunning
 		t.UpdatedAt = time.Now().UnixMilli()
-		if err := s.tasks.Update(context.Background(), &t); err != nil {
+		err := s.tasks.Update(context.Background(), &t)
+		s.stateMu.Unlock()
+		if err != nil {
 			<-s.sem
 			log.Printf("mirror: mark running %s: %v", t.ID, err)
 			return
@@ -719,17 +743,15 @@ func (s *Service) runTask(t DownloadTask, epoch int64) {
 	}()
 	for {
 		// Fresh copy each attempt: Resume/Pause may have changed the row.
-		cur, err := s.tasks.Get(context.Background(), t.ID)
-		if err != nil {
-			log.Printf("mirror: get task %s: %v", t.ID, err)
-			return
-		}
-		if cur.Status != StatusRunning {
-			// Paused/canceled from outside while between attempts.
+		s.stateMu.Lock()
+		cur, ok := s.ownsTask(t.ID, epoch)
+		s.stateMu.Unlock()
+		if !ok {
+			// Paused/canceled or superseded before this attempt began.
 			return
 		}
 		t = cur
-		err = s.downloadAttempt(&t)
+		err := s.downloadAttempt(&t)
 		switch {
 		case err == nil:
 			// downloadAttempt persisted the completed row.
@@ -739,11 +761,14 @@ func (s *Service) runTask(t DownloadTask, epoch int64) {
 			}
 			return
 		case errors.Is(err, errPaused):
+			s.stateMu.Lock()
 			if cur, ok := s.ownsUnwind(t.ID, epoch, StatusPaused); ok {
 				s.persistStatus(&cur, StatusPaused, "")
 			}
+			s.stateMu.Unlock()
 			return
 		case errors.Is(err, errCanceled):
+			s.stateMu.Lock()
 			if cur, ok := s.ownsUnwind(t.ID, epoch, StatusCanceled); ok {
 				// The .part handle is closed by now
 				// (downloadAttempt has returned). Cancel's own
@@ -754,43 +779,53 @@ func (s *Service) runTask(t DownloadTask, epoch int64) {
 				_ = os.Remove(cur.PartPath)
 				s.persistStatus(&cur, StatusCanceled, "")
 			}
+			s.stateMu.Unlock()
 			return
 		case errors.Is(err, errNotFound):
 			// All nodes answered 404: the file was taken down or
 			// never existed. Fail at once with the taken-down
 			// message — no backoff retries, no requeue.
+			s.stateMu.Lock()
 			if cur, ok := s.ownsUnwind(t.ID, epoch, StatusFailed); ok {
 				s.persistStatus(&cur, StatusFailed, NotFoundMessage)
 			}
+			s.stateMu.Unlock()
 			return
 		default: // errRetryable (or unexpected): all nodes failed.
 			// Re-read on the fresh row: this attempt may have been
 			// superseded (paused then resumed) while it was failing;
 			// only the attempt that still owns the row may schedule
 			// a retry, or it would clobber the newer state.
+			s.stateMu.Lock()
 			cur, ok := s.ownsTask(t.ID, epoch)
 			if !ok {
+				s.stateMu.Unlock()
 				return
 			}
 			cur.RetryCount++
 			cur.ErrorMessage = err.Error()
 			if cur.RetryCount > len(s.retryDelays) {
 				s.persistStatus(&cur, StatusFailed, err.Error())
+				s.stateMu.Unlock()
 				return
 			}
 			s.persistStatus(&cur, StatusFailed, err.Error())
 			delay := s.retryDelays[cur.RetryCount-1]
 			timer := time.AfterFunc(delay, func() {
+				s.stateMu.Lock()
 				s.mu.Lock()
 				delete(s.timers, t.ID)
 				s.mu.Unlock()
 				cur, err := s.tasks.Get(context.Background(), t.ID)
 				if err != nil || cur.Status != StatusFailed {
+					s.stateMu.Unlock()
 					return // paused/canceled/resumed meanwhile
 				}
 				cur.Status = StatusQueued
 				cur.UpdatedAt = time.Now().UnixMilli()
-				if err := s.tasks.Update(context.Background(), &cur); err != nil {
+				err = s.tasks.Update(context.Background(), &cur)
+				s.stateMu.Unlock()
+				if err != nil {
 					log.Printf("mirror: requeue %s: %v", t.ID, err)
 					return
 				}
@@ -799,6 +834,7 @@ func (s *Service) runTask(t DownloadTask, epoch int64) {
 			s.mu.Lock()
 			s.timers[t.ID] = timer
 			s.mu.Unlock()
+			s.stateMu.Unlock()
 			return
 		}
 	}
@@ -854,9 +890,15 @@ func (s *Service) emitProgress(t *DownloadTask, force bool) bool {
 // Called on the same 250ms throttle as the event (persistProgress is
 // only invoked from the throttled path in transport).
 func (s *Service) persistProgress(t *DownloadTask) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cancelKind[t.ID] != nil {
+	canceled := s.cancelKind[t.ID] != nil
+	s.mu.Unlock()
+	if canceled {
+		return
+	}
+	if cur, err := s.tasks.Get(context.Background(), t.ID); err != nil || cur.Status != StatusRunning {
 		return
 	}
 	t.UpdatedAt = time.Now().UnixMilli()

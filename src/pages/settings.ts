@@ -1,4 +1,3 @@
-import { isWebRuntime } from "../platform/bridge";
 import { pageHeader } from "../components/page-header";
 // Settings page (M5, plan §5 settings_page, C-M19 key table).
 //
@@ -38,7 +37,7 @@ import { pageHeader } from "../components/page-header";
 // 可用）" with no invented token or expiry; an authenticated snapshot
 // (a pre-shutdown token still in the Keystore) shows its real
 // username and expiry instead.
-import { Auth, Harness, Library, Mirror, System } from "../platform/bridge";
+import { Auth, Harness, Library, Mirror, System, isWebRuntime } from "../platform/bridge";
 import { navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -219,6 +218,30 @@ export function renderSettingsPage(page: HTMLElement): () => void {
   aboutButton.onclick = () => navigate("#/about");
   about.body.append(aboutButton);
   el.append(about.section);
+  // ---- Client download & release page ----
+  const releaseSec = createSection(
+    "客户端下载与更新记录",
+    "获取 Android / Windows 安装包（支持腾讯深圳镜像高速直连与 GitHub 官方源），或查看历次版本更新记录与 SHA-256 校验值。",
+  );
+  const releaseLinks = document.createElement("div");
+  releaseLinks.className = "option-group";
+  const mirrorReleaseLink = document.createElement("a");
+  mirrorReleaseLink.className = "option-btn";
+  mirrorReleaseLink.href = isWebRuntime()
+    ? "/releases/"
+    : "https://sz1.superterra.online:7443/releases/";
+  mirrorReleaseLink.target = "_blank";
+  mirrorReleaseLink.rel = "noopener";
+  mirrorReleaseLink.textContent = "打开客户端下载页（镜像加速）";
+  const githubReleaseLink = document.createElement("a");
+  githubReleaseLink.className = "option-btn";
+  githubReleaseLink.href = "https://github.com/DaLongZhuaZi/yszhp-app/releases";
+  githubReleaseLink.target = "_blank";
+  githubReleaseLink.rel = "noopener";
+  githubReleaseLink.textContent = "GitHub Releases";
+  releaseLinks.append(mirrorReleaseLink, githubReleaseLink);
+  releaseSec.body.appendChild(releaseLinks);
+  el.appendChild(releaseSec.section);
 
   // ---- App update (M6c) ----
   // Check + download + verify only. mygo v0.10.0 has no API that fires

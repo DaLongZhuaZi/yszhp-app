@@ -4,14 +4,14 @@ export default defineConfig({
   name: "云上资料库",
   slug: "yszhp",
   icon: "resources/icon.png",
-  windows: { installDirName: "yszhp" },
+  windows: { displayName: "云上资料库", installDirName: "yszhp", installerInclude: "scripts/windows-brand.nsh" },
   // 正式包名（2026-11-28 02:07 用户定，旧名已作废，见 docs/m1-checklist.md）。
   identifier: "com.dalongzhuazi.yszhp",
   // 版本从 0.0.1 起，严格 semver；versionCode 从 1 起，随版本递增。
-  version: "0.0.13",
+  version: "0.0.14",
   android: {
     // 显式写死，不依赖 version 的隐式推导（0.0.1 本就推导出 1）。
-    versionCode: 13,
+    versionCode: 14,
     adaptiveIcon: { foreground: "resources/icon-adaptive-foreground.png", background: "#EEF6FF" },
     // M6b 决定：keystore/keyAlias 故意不提交进仓库配置。mygo v0.10.0 里
     // 这两个字段就是 release 签名的唯一开关（没有 --release 这类标志；
