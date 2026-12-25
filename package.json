@@ -1,6 +1,7 @@
 {
   "name": "yszhp-mygo-spike",
   "private": true,
+  "license": "LicenseRef-MITNC-1.1",
   "type": "module",
   "scripts": {
     "dev": "mygo dev",
