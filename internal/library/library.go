@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -160,7 +161,7 @@ func NewService(db *sqlite.DB, opts ...Option) (*Service, error) {
 	if db == nil {
 		return nil, errors.New("library: nil db")
 	}
-	s := &Service{db: db, limitBytes: DefaultLimitBytes, share: mygo.Share}
+	s := &Service{db: db, limitBytes: DefaultLimitBytes, share: openWithSystem}
 	for _, o := range opts {
 		o(s)
 	}
@@ -569,6 +570,13 @@ func (s *Service) MarkUpdatedOfflineFiles() (int, error) {
 // file must exist; a missing file or a Share failure is returned as an
 // error, never swallowed. It does not download anything and does not
 // touch the registry.
+func openWithSystem(options mygo.ShareOptions) error {
+	if runtime.GOOS == "windows" && len(options.Files) == 1 {
+		return mygo.Shell.OpenPath(options.Files[0])
+	}
+	return mygo.Share(options)
+}
+
 func (s *Service) OpenFile(localPath string) error {
 	if localPath == "" {
 		return errors.New("library: empty localPath")

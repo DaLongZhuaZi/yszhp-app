@@ -1,3 +1,4 @@
+import { setWebReading } from "../services/web-reading";
 // PDF reader page: lightweight custom pdf.js viewer (no viewer.html).
 //
 // Local files are fed to pdf.js over the yszhp-files:// scheme
@@ -13,8 +14,8 @@
 // Wiring (coordinator): route `#/pdf?remote=...` -> this page;
 // library.ts openDownloaded / downloads.ts row click navigate here
 // instead of openFile. See the M4 worker report for exact lines.
-import * as pdfjsLib from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?worker&url";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?worker&url";
 import { getBackTarget, navigate } from "../router";
 import { formatSize } from "../components/file-row";
 import { showToast } from "../components/toast";
@@ -23,8 +24,11 @@ import {
   recordRecentOpen,
   saveReadingProgress,
 } from "../services/library";
-import { downloadFile, getTask, onDownloadProgress } from "../services/download";
+import { downloadFile, downloadPreviewFile, getTask, onDownloadProgress } from "../services/download";
 import { preparePdf, type PreparedFile } from "../services/reader";
+import { isWebRuntime } from "../platform/bridge";
+import { originalFileButton } from "../components/original-file";
+import "./pdf-reader.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -61,14 +65,18 @@ function clampPage(n: number, total: number): number {
   return Math.max(1, Math.min(total, Math.floor(n) || 1));
 }
 
-export function renderPdfReaderPage(container: HTMLElement, remotePath: string): () => void {
+export function renderPdfReaderPage(container: HTMLElement, remotePath: string, originalPath = remotePath, autoOpen = false): () => void {
   let alive = true;
   let seq = 0;
   let doc: PDFDoc | null = null;
   let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
   let totalPages = 0;
   let currentPage = 1;
-  let zoomMode: "width" | "page" = "width";
+  let zoomMode: "width" | "page" | "actual" = "width";
+  let rotation = 0;
+  const bookmarkKey = "yszhp:pdf-bookmark:" + remotePath;
+  let bookmark = 0;
+  try { bookmark = Number(localStorage.getItem(bookmarkKey)) || 0; } catch { /* optional storage */ }
   let zoomFactor = 1;
   let activeQuery = "";
   let firstPaintMs: number | null = null;
@@ -76,7 +84,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   container.innerHTML = "";
   const root = document.createElement("div");
-  root.className = "search-page";
+  root.className = "search-page pdf-reader-page";
   container.appendChild(root);
 
   // ---- header ----
@@ -84,45 +92,80 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   header.className = "reader-heading surface";
   const backBtn = document.createElement("button");
   backBtn.type = "button";
-  backBtn.className = "link-btn";
-  backBtn.textContent = "‹ 返回";
+  backBtn.className = "reader-icon";
+  backBtn.textContent = "‹";
+  backBtn.title = "返回";
+  backBtn.setAttribute("aria-label", "返回");
   backBtn.addEventListener("click", () => navigate(getBackTarget("#/library")));
   const title = document.createElement("h1");
   title.textContent = baseName(remotePath);
   title.title = remotePath;
   header.append(backBtn, title);
+  header.append(originalFileButton(originalPath, baseName(originalPath), undefined, true));
   root.appendChild(header);
 
   // ---- toolbar ----
   const toolbar = document.createElement("div");
   toolbar.className = "reader-toolbar surface";
-  const mkBtn = (label: string): HTMLButtonElement => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn";
-    b.style.cssText = "padding:4px 10px;";
-    b.textContent = label;
-    toolbar.appendChild(b);
-    return b;
+  toolbar.setAttribute("role", "group");
+  toolbar.setAttribute("aria-label", "PDF 阅读操作");
+  const group = () => {
+    const el = document.createElement("div");
+    el.className = "reader-control-group";
+    toolbar.appendChild(el);
+    return el;
   };
-  const prevBtn = mkBtn("上一页");
-  const nextBtn = mkBtn("下一页");
+  const icon = (parent: HTMLElement, glyph: string, label: string) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "reader-icon";
+    button.textContent = glyph;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    parent.appendChild(button);
+    return button;
+  };
+  const controls = group();
+  const prevBtn = icon(controls, "‹", "上一页");
   const pageInput = document.createElement("input");
   pageInput.type = "number";
   pageInput.min = "1";
   pageInput.value = "1";
-  pageInput.style.cssText = "width:56px;padding:4px 6px;";
+  pageInput.className = "reader-page-number";
   pageInput.setAttribute("aria-label", "页码");
   const pageTotal = document.createElement("span");
-  pageTotal.className = "muted";
+  pageTotal.className = "muted reader-page-total";
   pageTotal.textContent = "/ 0";
-  toolbar.append(pageInput, pageTotal);
-  const fitWidthBtn = mkBtn("适合宽度");
-  const zoomOutBtn = mkBtn("−");
-  const zoomInBtn = mkBtn("+");
-  const fitPageBtn = mkBtn("适合页面");
-  const outlineBtn = mkBtn("大纲");
-  const searchToggleBtn = mkBtn("搜索");
+  controls.append(pageInput, pageTotal);
+  const nextBtn = icon(controls, "›", "下一页");
+
+  const zoom = group();
+  const zoomOutBtn = icon(zoom, "−", "缩小");
+  const zoomSelect = document.createElement("select");
+  zoomSelect.className = "reader-select";
+  zoomSelect.setAttribute("aria-label", "显示比例");
+  for (const [value, label] of [["width", "适合宽度"], ["page", "适合整页"], ["1", "100%"], ["1.5", "150%"], ["2", "200%"]]) {
+    zoomSelect.add(new Option(label, value));
+  }
+  zoom.appendChild(zoomSelect);
+  const zoomInBtn = icon(zoom, "+", "放大");
+  const tools = group();
+  const outlineBtn = icon(tools, "☷", "目录大纲");
+  const searchToggleBtn = icon(tools, "", "搜索 PDF");
+  searchToggleBtn.classList.add("reader-icon-search");
+  outlineBtn.setAttribute("aria-expanded", "false");
+  searchToggleBtn.setAttribute("aria-expanded", "false");
+  const rotationBtn = icon(tools, "↻", "顺时针旋转");
+  const fullBtn = icon(tools, "", "切换全屏");
+  fullBtn.classList.add("reader-icon-full");
+  fullBtn.hidden = !document.fullscreenEnabled;
+  const more = document.createElement("select");
+  more.className = "reader-select reader-more";
+  more.setAttribute("aria-label", "更多阅读操作");
+  for (const [value, label] of [["", "⋯"], ["first", "跳到首页"], ["last", "跳到末页"], ["mark", "记住这一页"], ["saved", "跳到书签"], ["clear", "清除书签"]]) {
+    more.add(new Option(label, value));
+  }
+  tools.appendChild(more);
   root.appendChild(toolbar);
 
   // ---- status line ----
@@ -141,7 +184,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   searchInput.setAttribute("aria-label", "页内搜索");
   searchInput.type = "search";
   searchInput.placeholder = "在全文中搜索…";
-  searchInput.style.cssText = "flex:1;padding:6px 8px;";
+  searchInput.className = "ui-input reader-search-input";
   const searchBtn = document.createElement("button");
   searchBtn.type = "button";
   searchBtn.className = "btn";
@@ -179,8 +222,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "display:block;";
   const textLayerDiv = document.createElement("div");
-  textLayerDiv.style.cssText =
-    "position:absolute;left:0;top:0;overflow:hidden;line-height:1;text-align:initial;";
+  textLayerDiv.className = "pdf-text-layer";
   holder.append(canvas, textLayerDiv);
   viewer.appendChild(holder);
   main.append(outlineAside, viewer);
@@ -262,15 +304,8 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   const highlightQuery = (query: string): void => {
     const q = query.toLowerCase();
-    if (q === "") return;
     for (const span of textLayerDiv.querySelectorAll("span")) {
-      // Text layer spans must stay transparent (the canvas already
-      // draws the glyphs); only the search match gets a background.
-      span.style.color = "transparent";
-      span.style.backgroundColor = "transparent";
-      if ((span.textContent ?? "").toLowerCase().includes(q)) {
-        span.style.backgroundColor = "rgba(255, 213, 74, 0.55)";
-      }
+      span.toggleAttribute("data-search-match", q !== "" && (span.textContent ?? "").toLowerCase().includes(q));
     }
   };
 
@@ -286,19 +321,23 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     textLayer = null;
     cleanupRenderedPage(page);
     renderedState.page = page;
-    const base = page.getViewport({ scale: 1 });
+    const angle = (page.rotate + rotation) % 360;
+    const base = page.getViewport({ scale: 1, rotation: angle });
     const wrapW = Math.max(200, viewer.clientWidth - 4);
     const wrapH = Math.max(200, viewer.clientHeight - 4);
-    const fitScale = zoomMode === "width" ? wrapW / base.width : Math.min(wrapW / base.width, wrapH / base.height);
+    const fitScale = zoomMode === "actual" ? 1 : zoomMode === "width" ? wrapW / base.width : Math.min(wrapW / base.width, wrapH / base.height);
     const scale = fitScale * zoomFactor;
-    const viewport = page.getViewport({ scale });
-    const dpr = window.devicePixelRatio || 1;
+    const viewport = page.getViewport({ scale, rotation: angle });
+    // Keep backing-store dimensions within common mobile WebView limits.
+    const dpr = Math.min(window.devicePixelRatio || 1, 4096 / viewport.width,
+      4096 / viewport.height, Math.sqrt(12_000_000 / (viewport.width * viewport.height)));
     canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
     canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
     canvas.style.width = `${viewport.width}px`;
     canvas.style.height = `${viewport.height}px`;
     holder.style.width = `${viewport.width}px`;
     holder.style.height = `${viewport.height}px`;
+    textLayerDiv.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
     textLayerDiv.style.width = `${viewport.width}px`;
     textLayerDiv.style.height = `${viewport.height}px`;
     const ctx = canvas.getContext("2d");
@@ -344,18 +383,25 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     );
   };
 
+  const paintPage = (pageNum: number): void => {
+    void renderPage(pageNum).catch((err: unknown) => {
+      if (!alive) return;
+      setStatus("无法渲染此页。你可以下载原文件后用其他应用打开。");
+      showToast(err instanceof Error ? `渲染失败：${err.message}` : "渲染失败");
+    });
+  };
+
   const goTo = (pageNum: number): void => {
     const target = clampPage(pageNum, totalPages);
     if (totalPages === 0) return;
+    if (currentPage !== target) viewer.scrollTo({ top: 0 });
     currentPage = target;
     pageInput.value = String(target);
     prevBtn.disabled = target <= 1;
     nextBtn.disabled = target >= totalPages;
     scheduleSave(target);
-    void renderPage(target).catch((err: unknown) => {
-      if (!alive) return;
-      showToast(err instanceof Error ? `渲染失败：${err.message}` : "渲染失败");
-    });
+    setWebReading({ path: remotePath, original: originalPath, page: target });
+    paintPage(target);
   };
 
   prevBtn.addEventListener("click", () => goTo(currentPage - 1));
@@ -363,36 +409,85 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   pageInput.addEventListener("change", () => {
     goTo(Number.parseInt(pageInput.value, 10));
   });
-  fitWidthBtn.addEventListener("click", () => {
-    zoomMode = "width";
-    zoomFactor = 1;
-    void renderPage(currentPage);
+  zoomSelect.addEventListener("change", () => {
+    const value = zoomSelect.value;
+    zoomMode = value === "width" || value === "page" ? value : "actual";
+    zoomFactor = zoomMode === "actual" ? Number(value) : 1;
+    paintPage(currentPage);
   });
-  fitPageBtn.addEventListener("click", () => {
-    zoomMode = "page";
-    zoomFactor = 1;
-    void renderPage(currentPage);
-  });
+  const updateZoomLabel = () => {
+    let custom = zoomSelect.querySelector<HTMLOptionElement>('option[value="custom"]');
+    if (!custom) {
+      custom = new Option("", "custom");
+      custom.disabled = true;
+      zoomSelect.add(custom);
+    }
+    custom.textContent = zoomMode === "actual"
+      ? `${Math.round(zoomFactor * 100)}%`
+      : `${zoomMode === "width" ? "宽度" : "整页"} ×${zoomFactor.toFixed(2)}`;
+    zoomSelect.value = "custom";
+  };
   zoomInBtn.addEventListener("click", () => {
     zoomFactor = Math.min(8, zoomFactor * 1.25);
-    void renderPage(currentPage);
+    updateZoomLabel();
+    paintPage(currentPage);
   });
   zoomOutBtn.addEventListener("click", () => {
     zoomFactor = Math.max(0.25, zoomFactor / 1.25);
-    void renderPage(currentPage);
+    updateZoomLabel();
+    paintPage(currentPage);
   });
   outlineBtn.addEventListener("click", () => {
-    outlineAside.style.display = outlineAside.style.display === "none" ? "" : "none";
+    const show = outlineAside.style.display === "none";
+    outlineAside.style.display = show ? "" : "none";
+    outlineBtn.setAttribute("aria-expanded", String(show));
   });
   searchToggleBtn.addEventListener("click", () => {
     const show = searchPanel.style.display === "none";
     searchPanel.style.display = show ? "" : "none";
+    searchToggleBtn.setAttribute("aria-expanded", String(show));
     if (show) searchInput.focus();
     else {
       activeQuery = "";
-      void renderPage(currentPage);
+      paintPage(currentPage);
     }
   });
+
+  rotationBtn.onclick = () => { rotation = (rotation + 90) % 360; paintPage(currentPage); };
+  fullBtn.onclick = () => {
+    const action = document.fullscreenElement === root ? document.exitFullscreen() : root.requestFullscreen();
+    void action.catch(() => showToast("此浏览器暂时无法进入全屏。"));
+  };
+  more.onchange = () => {
+    const action = more.value;
+    more.value = "";
+    if (action === "first") goTo(1);
+    if (action === "last") goTo(totalPages);
+    if (action === "saved") {
+      if (bookmark) goTo(bookmark);
+      else showToast("还没有书签。");
+    }
+    if (action === "mark" || action === "clear") {
+      bookmark = action === "mark" ? currentPage : 0;
+      try {
+        if (bookmark) localStorage.setItem(bookmarkKey, String(bookmark));
+        else localStorage.removeItem(bookmarkKey);
+      } catch { /* book remains available in this view */ }
+      showToast(bookmark ? `已记住第 ${bookmark} 页` : "已清除书签");
+    }
+  };
+  const keyboard = (event: KeyboardEvent) => {
+    if (!doc || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        (event.target instanceof Element && event.target.closest("input,select,textarea,button,[contenteditable]"))) return;
+    if (event.key === "ArrowLeft") goTo(currentPage - 1);
+    else if (event.key === "ArrowRight") goTo(currentPage + 1);
+    else if (event.key === "Home") goTo(1);
+    else if (event.key === "End") goTo(totalPages);
+    else if (event.key.toLowerCase() === "f") searchToggleBtn.click();
+    else return;
+    event.preventDefault();
+  };
+  document.addEventListener("keydown", keyboard);
 
   // ---- outline ----
   const jumpToDest = async (dest: string | Array<unknown> | null): Promise<void> => {
@@ -512,7 +607,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       searchResults.appendChild(b);
     }
     // Re-render the current page so the highlight applies to it.
-    void renderPage(currentPage);
+    paintPage(currentPage);
   };
   searchBtn.addEventListener("click", () => {
     const q = searchInput.value.trim();
@@ -530,7 +625,8 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
   let downloadUnsub: (() => void) | null = null;
   const startDownload = (prepared: PreparedFile): void => {
     showState("loading", "正在开始下载…");
-    void downloadFile(remotePath)
+    const download = remotePath.startsWith("/dl/community/_preview/") ? downloadPreviewFile : downloadFile;
+    void download(remotePath)
       .then((taskId) => {
         if (!alive) return;
         showState("loading", "正在下载… 0%");
@@ -592,7 +688,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn";
-    btn.textContent = "下载后阅读";
+    btn.textContent = note ? "重试预览" : "下载后阅读";
     btn.addEventListener("click", () => startDownload(prepared));
     stateArea.appendChild(btn);
     const back = document.createElement("button");
@@ -619,6 +715,11 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     }
     if (!alive) return;
     if (!prepared.downloaded) {
+      if (autoOpen && prepared.sizeBytes <= 50 * 1024 * 1024) {
+        autoOpen = false;
+        startDownload(prepared);
+        return;
+      }
       showNotDownloaded(prepared);
       return;
     }
@@ -630,14 +731,31 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
     showState("loading", "正在加载 PDF…", prepared.sizeBytes > 0 ? formatSize(prepared.sizeBytes) : undefined);
     let loadingTaskLocal: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
-      loadingTaskLocal = pdfjsLib.getDocument({
-        url: prepared.fileUrl,
+      const resources = {
         cMapUrl: "/cmaps/",
         cMapPacked: true,
         standardFontDataUrl: "/standard_fonts/",
-      });
+        wasmUrl: "/wasm/",
+        iccUrl: "/iccs/",
+      };
+      loadingTaskLocal = pdfjsLib.getDocument({ ...resources, url: prepared.fileUrl });
       loadingTask = loadingTaskLocal;
-      doc = await loadingTaskLocal.promise;
+      try {
+        doc = await loadingTaskLocal.promise;
+      } catch (error) {
+        // Some WebViews cannot fetch a local Blob from inside the worker.
+        // Keep retry memory bounded and preserve original-file access.
+        if (!alive || !prepared.fileUrl.startsWith("blob:") || prepared.sizeBytes > 64 * 1024 * 1024 ||
+            !(error instanceof Error) || !/fetch|network|load/i.test(error.message) || /worker/i.test(error.message)) throw error;
+        await loadingTaskLocal.destroy();
+        const response = await fetch(prepared.fileUrl);
+        if (!response.ok || !alive) throw error;
+        const data = new Uint8Array(await response.arrayBuffer());
+        if (!alive) return;
+        loadingTaskLocal = pdfjsLib.getDocument({ ...resources, data });
+        loadingTask = loadingTaskLocal;
+        doc = await loadingTaskLocal.promise;
+      }
     } catch (err) {
       if (!alive) return;
       let message: string;
@@ -657,30 +775,32 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "btn";
-      retry.textContent = "重新下载";
-      retry.addEventListener("click", () => startDownload(prepared));
+      retry.textContent = "重试预览";
+      retry.addEventListener("click", () => void load());
       stateArea.appendChild(retry);
       const back = document.createElement("button");
       back.type = "button";
       back.className = "link-btn";
       back.style.cssText = "margin-left:8px;";
       back.textContent = "返回离线库";
-      back.addEventListener("click", () => navigate("#/library"));
+      back.addEventListener("click", () => navigate(getBackTarget("#/library")));
       stateArea.appendChild(back);
       return;
     }
     if (!alive) return;
     totalPages = doc.numPages;
     pageTotal.textContent = `/ ${totalPages}`;
+    pageInput.max = String(totalPages);
     main.style.display = "";
     toolbar.style.display = "";
+    if (isWebRuntime()) root.classList.add("reader-ready");
     stateArea.innerHTML = "";
     // Resume where the user left off; a first open starts at page 1.
     const progress = await getReadingProgress(remotePath);
     if (!alive) return;
     const startPage = clampPage(progress?.lastPage ?? 1, totalPages);
     // A successful open is a recent item (same as the library page).
-    void recordRecentOpen(remotePath, baseName(remotePath), subjectOf(remotePath), prepared.sizeBytes, "pdf").catch(
+    void recordRecentOpen(remotePath, baseName(originalPath), subjectOf(originalPath), prepared.sizeBytes, "pdf").catch(
       () => undefined,
     );
     void loadOutline();
@@ -689,7 +809,7 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
       resizeObserver = new ResizeObserver(() => {
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => {
-          if (alive && doc) void renderPage(currentPage);
+          if (alive && doc) paintPage(currentPage);
         }, 150);
       });
       resizeObserver.observe(viewer);
@@ -701,6 +821,8 @@ export function renderPdfReaderPage(container: HTMLElement, remotePath: string):
 
   return () => {
     alive = false;
+    document.removeEventListener("keydown", keyboard);
+    if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => undefined);
     searchSeq++;
     seq++;
     flushSave();

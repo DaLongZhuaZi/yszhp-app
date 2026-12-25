@@ -1,3 +1,4 @@
+import { libOrigin } from "./origin";
 // Low-level fetch client for the unified gateway API
 // (https://api.superterra.online:7443/api/v1).
 export const DEFAULT_API_BASE_URL = "https://api.superterra.online:7443/api/v1";
@@ -139,7 +140,8 @@ export class WebAPIClient {
       typeof import.meta !== "undefined"
         ? ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_APP_KEY ?? "")
         : "";
-    this.baseUrl = (opts.baseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, "");
+    const origin = libOrigin();
+    this.baseUrl = (opts.baseUrl ?? (origin ? origin + "/api/v1" : DEFAULT_API_BASE_URL)).replace(/\/+$/, "");
     this.appKey = opts.appKey ?? envAppKey;
     this.fetchImpl =
       opts.fetchImpl ??

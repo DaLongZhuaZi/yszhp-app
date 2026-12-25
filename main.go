@@ -72,7 +72,13 @@ func main() {
 	// X-App-Key auth, Range resume. A creation failure only disables
 	// downloads; the app still boots (same degrade-gracefully pattern
 	// as openStore above).
-	mirrorSvc, err := mirror.NewService(st, mirror.WithAppKey(config.AppKey))
+	mirrorSvc, err := mirror.NewService(st, mirror.WithAppKey(config.AppKey), mirror.WithPreviewURL(func(ctx context.Context, id int64) (string, error) {
+		result, err := apiClient.RequestPreviewToken(ctx, id, nil)
+		if err != nil {
+			return "", err
+		}
+		return result.URL, nil
+	}))
 	if err != nil {
 		log.Printf("mirror: cannot create download service (%v); downloads unavailable", err)
 	} else {

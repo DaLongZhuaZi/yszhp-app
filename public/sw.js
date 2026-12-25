@@ -1,11 +1,12 @@
 const CACHE_PREFIX = "yszhp-web-static-";
-const CACHE_NAME = CACHE_PREFIX + "v7";
+const CACHE_NAME = CACHE_PREFIX + "v8";
 const scope = new URL(self.registration.scope);
 const shell = new URL("index.html", scope);
 
 function staticAsset(url) {
   return url.origin === scope.origin && !url.search &&
-    (url.pathname.startsWith(scope.pathname + "assets/") || url.pathname.startsWith(scope.pathname + "brand/"));
+    ["assets/", "brand/", "cmaps/", "standard_fonts/", "wasm/", "iccs/"]
+      .some((path) => url.pathname.startsWith(scope.pathname + path));
 }
 
 async function saveShell(cache, response) {
@@ -29,7 +30,7 @@ self.addEventListener("install", (event) => {
     await saveShell(cache, await fetch(shell, { cache: "reload" }));
     const keys = await caches.keys();
     // 迁移旧版本时立刻接管，避免旧页签和缓存被老版本锁死。
-    if (keys.some((key) => /^yszhp-web-static-v[1-6]$/.test(key))) {
+    if (keys.some((key) => /^yszhp-web-static-v[1-7]$/.test(key))) {
       await self.skipWaiting();
     }
   })());

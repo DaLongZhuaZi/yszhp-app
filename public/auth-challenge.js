@@ -1,5 +1,5 @@
 // 只传递一次性人机验证结果。邮箱、密码和会话数据留在父页面。
-const origins = new Set(["https://sz1.superterra.online:7443", "http://mygo.localhost",
+const origins = new Set(["https://sz1.superterra.online:7443", "https://lib.superterra.online:7443", "http://mygo.localhost",
   "https://mygo.localhost", "mygo://localhost", "null"]);
 let target = null;
 let widget = null;

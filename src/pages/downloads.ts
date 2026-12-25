@@ -1,3 +1,4 @@
+import { originalFileButton } from "../components/original-file";
 import { pageHeader } from "../components/page-header";
 // Downloads page: task list with inline progress bars + pause / resume /
 // cancel per task (plan §5 downloads_page: a task-row list, each row with
@@ -176,11 +177,9 @@ export function renderDownloadsPage(container: HTMLElement): () => void {
         s.textContent = progressText(t);
         actions.appendChild(s);
       }
-      // M4: a completed row opens its reader. Only completed rows
-      // are clickable (they carry no action buttons, so there is no
-      // click conflict); other states keep their pause/resume/cancel
-      // buttons and no row click.
+      // Completed rows offer both their in-app reader and the original file.
       if (t.status === "completed") {
+        actions.append(originalFileButton(t.remotePath, t.fileName, t.localPath, true));
         row.style.cursor = "pointer";
         row.addEventListener("click", () => {
           if (!alive) return;

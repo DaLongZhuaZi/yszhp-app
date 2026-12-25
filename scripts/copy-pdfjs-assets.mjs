@@ -8,7 +8,7 @@ const outIdx = process.argv.indexOf("--out");
 const outDirName = outIdx >= 0 && process.argv[outIdx + 1] ? process.argv[outIdx + 1] : "dist";
 const dist = join(root, outDirName);
 
-for (const name of ["cmaps", "standard_fonts"]) {
+for (const name of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
   const src = join(pdfjs, name);
   const dest = join(dist, name);
   if (!existsSync(src)) {

@@ -472,3 +472,25 @@ test("WebOPFS getBlobUrl 优先零拷贝读取文件句柄", async () => {
     else Reflect.deleteProperty(navigator, "storage");
   }
 });
+
+test("fixed Web host uses same-origin API and keeps older host behavior", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const requests: string[] = [];
+  const fetchImpl: FetchLike = async (url) => {
+    requests.push(url);
+    return jsonResp(200, {});
+  };
+  try {
+    for (const origin of ["https://lib.superterra.online:7443", "https://sz1.superterra.online:7443"]) {
+      Object.defineProperty(globalThis, "location", { value: { origin }, configurable: true });
+      await new WebAPIClient({ fetchImpl }).forgotPassword("test@example.invalid");
+    }
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "location", descriptor);
+    else Reflect.deleteProperty(globalThis, "location");
+  }
+  assert.equal(requests.join("|"), [
+    "https://lib.superterra.online:7443/api/v1/auth/forgot-password",
+    "https://api.superterra.online:7443/api/v1/auth/forgot-password",
+  ].join("|"));
+});
